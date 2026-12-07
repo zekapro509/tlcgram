@@ -131,7 +131,9 @@
           <span id="ping-text" class="ping-text">Проверка...</span>
         </div>
 
-        <button type="button" id="btn-logout" class="m3-btn-danger hidden">Выйти из аккаунта</button>
+        <button type="button" id="btn-logout" class="m3-btn-tonal hidden">Выйти из аккаунта</button>
+        <button type="button" id="btn-delete-account" class="m3-btn-danger hidden">Удалить аккаунт</button>
+        <div id="settings-msg" class="m3-error"></div>
       </div>
       <div class="dialog-foot">
         <button type="button" class="m3-btn-text btn-close-modal">Отмена</button>
@@ -162,17 +164,20 @@
     </div>
   </div>
 
-  <!-- Модалка просмотра фото -->
+  <!-- Модалка просмотра фото с зумом двумя пальцами -->
   <div id="modal-photo" class="m3-backdrop hidden">
     <div class="photo-dialog">
       <div class="photo-head">
         <span id="photo-title">Фото</span>
         <div class="photo-actions">
+          <button type="button" id="btn-reset-zoom" class="m3-btn-text">1x</button>
           <button type="button" id="btn-download-photo" class="m3-btn-tonal">Скачать</button>
           <button type="button" class="m3-icon btn-close-modal">✖</button>
         </div>
       </div>
-      <img id="photo-preview-img" src="" alt="Фото" />
+      <div id="photo-stage" class="photo-stage">
+        <img id="photo-preview-img" src="" alt="Фото" />
+      </div>
     </div>
   </div>
 
