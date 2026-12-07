@@ -46,7 +46,7 @@
         <button type="submit" id="login-submit" class="m3-btn-primary m3-full">Войти</button>
       </form>
 
-      <!-- Форма регистрации (без загрузки аватарки) -->
+      <!-- Форма регистрации -->
       <form id="form-register" class="auth-form hidden">
         <label class="m3-label" for="reg-user">Придумайте юзернейм</label>
         <div class="m3-at-box">
@@ -79,24 +79,56 @@
             </svg>
           </button>
         </div>
-
-        <button type="button" id="btn-new-chat" class="m3-fab">+ Создать новый чат</button>
       </div>
 
       <div id="chats-container" class="chats-container"></div>
+
+      <!-- Плавающий карандаш как в Telegram -->
+      <div id="fab-menu" class="fab-menu">
+        <button type="button" id="fab-opt-dm" class="fab-menu-item">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
+            <circle cx="12" cy="7" r="4"></circle>
+          </svg>
+          <span>Написать пользователю</span>
+        </button>
+        <button type="button" id="fab-opt-group" class="fab-menu-item">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path>
+            <circle cx="9" cy="7" r="4"></circle>
+            <path d="M23 21v-2a4 4 0 0 0-3-3.87"></path>
+            <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
+          </svg>
+          <span>Создать группу</span>
+        </button>
+        <button type="button" id="fab-opt-channel" class="fab-menu-item">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+            <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+            <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+          </svg>
+          <span>Создать канал</span>
+        </button>
+      </div>
+
+      <button type="button" id="btn-fab-compose" class="tg-fab-pencil" title="Новое сообщение / канал / группа" aria-label="Новое сообщение">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"></path>
+        </svg>
+      </button>
     </aside>
 
     <main class="chat-panel">
       <div id="chat-placeholder" class="chat-placeholder">
         <div class="m3-card">
           <h2>tlcgram</h2>
-          <p>Выберите чат или нажмите «+ Создать новый чат» и введите @username.</p>
+          <p>Выберите чат или нажмите на карандашик внизу, чтобы написать пользователю, создать группу или канал.</p>
         </div>
       </div>
 
       <div id="chat-room" class="chat-room hidden">
         <header class="room-header">
-          <div class="room-peer">
+          <div id="room-peer-clickable" class="room-peer">
             <button type="button" id="btn-back" class="m3-icon mobile-only" title="Назад" aria-label="Назад">
               <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <line x1="19" y1="12" x2="5" y2="12"></line>
@@ -109,15 +141,24 @@
               <span id="room-peer-status" class="room-status">Подключение...</span>
             </div>
           </div>
-          <button type="button" id="btn-clear-room" class="m3-icon" title="Удалить переписку" aria-label="Удалить переписку">
-            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <polyline points="3 6 5 6 21 6"></polyline>
-              <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path>
-              <path d="M10 11v6"></path>
-              <path d="M14 11v6"></path>
-              <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path>
-            </svg>
-          </button>
+          <div class="room-head-actions">
+            <button type="button" id="btn-room-info" class="m3-icon hidden" title="Информация" aria-label="Информация">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="10"></circle>
+                <line x1="12" y1="16" x2="12" y2="12"></line>
+                <line x1="12" y1="8" x2="12.01" y2="8"></line>
+              </svg>
+            </button>
+            <button type="button" id="btn-clear-room" class="m3-icon" title="Удалить переписку" aria-label="Удалить переписку">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="3 6 5 6 21 6"></polyline>
+                <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path>
+                <path d="M10 11v6"></path>
+                <path d="M14 11v6"></path>
+                <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path>
+              </svg>
+            </button>
+          </div>
         </header>
 
         <div id="messages-list" class="messages-list"></div>
@@ -145,6 +186,12 @@
               <line x1="6" y1="6" x2="18" y2="18"></line>
             </svg>
           </button>
+        </div>
+
+        <!-- Плашка для подписчиков канала (когда писать в канал нельзя) -->
+        <div id="channel-readonly-bar" class="channel-readonly-bar hidden">
+          <span>Публикации доступны только владельцу канала</span>
+          <button type="button" id="btn-channel-bar-unsub" class="btn-unsubscribe-text">Отписаться</button>
         </div>
 
         <form id="composer-form" class="composer-form">
@@ -216,8 +263,7 @@
       </button>
       <button type="button" id="ctx-btn-edit" class="msg-ctx-item">
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M12 20h9"></path>
-          <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path>
+          <path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"></path>
         </svg>
         <span>Редактировать</span>
       </button>
@@ -233,7 +279,7 @@
     </div>
   </div>
 
-  <!-- Модалка настроек (с настройкой круглой аватарки) -->
+  <!-- Модалка настроек -->
   <div id="modal-settings" class="m3-backdrop">
     <div class="m3-dialog">
       <div class="dialog-head">
@@ -246,7 +292,6 @@
         </button>
       </div>
       <div class="dialog-body">
-        <!-- Блок профиля и аватарки (показывается только после входа в аккаунт) -->
         <div id="settings-profile-card" class="settings-profile-card hidden">
           <div class="settings-avatar-wrap">
             <div id="settings-avatar-preview" class="m3-avatar settings-avatar-lg">@</div>
@@ -281,11 +326,11 @@
     </div>
   </div>
 
-  <!-- Модалка кадрирования круглой аватарки (как в Telegram) -->
+  <!-- Модалка кадрирования круглой аватарки (для профиля, группы и канала) -->
   <div id="modal-avatar-crop" class="m3-backdrop">
     <div class="m3-dialog avatar-crop-dialog">
       <div class="dialog-head">
-        <h3>Фото профиля</h3>
+        <h3 id="avatar-crop-title">Фото профиля</h3>
         <button type="button" class="m3-icon btn-close-modal" title="Закрыть" aria-label="Закрыть">
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <line x1="18" y1="6" x2="6" y2="18"></line>
@@ -326,7 +371,7 @@
     </div>
   </div>
 
-  <!-- Модалка смены аккаунта с обязательным вводом пароля -->
+  <!-- Модалка смены аккаунта -->
   <div id="modal-switch-account" class="m3-backdrop">
     <div class="m3-dialog">
       <div class="dialog-head">
@@ -363,11 +408,11 @@
     </div>
   </div>
 
-  <!-- Модалка создания нового чата -->
+  <!-- Модалка нового чата / поиска канала или группы -->
   <div id="modal-new-chat" class="m3-backdrop">
     <div class="m3-dialog">
       <div class="dialog-head">
-        <h3>Новый чат</h3>
+        <h3>Написать или найти</h3>
         <button type="button" class="m3-icon btn-close-modal" title="Закрыть" aria-label="Закрыть">
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <line x1="18" y1="6" x2="6" y2="18"></line>
@@ -376,7 +421,7 @@
         </button>
       </div>
       <div class="dialog-body">
-        <label class="m3-label" for="new-chat-user">Введите @username пользователя</label>
+        <label class="m3-label" for="new-chat-user">Введите @username, @group... или @channel...</label>
         <div class="m3-at-box">
           <span class="at-sign">@</span>
           <input type="text" id="new-chat-user" placeholder="username" autocomplete="off" />
@@ -385,7 +430,73 @@
       </div>
       <div class="dialog-foot">
         <button type="button" class="m3-btn-text btn-close-modal">Отмена</button>
-        <button type="button" id="btn-create-chat" class="m3-btn-primary">Создать</button>
+        <button type="button" id="btn-create-chat" class="m3-btn-primary">Открыть</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Модалка создания группы или канала -->
+  <div id="modal-create-community" class="m3-backdrop">
+    <div class="m3-dialog">
+      <div class="dialog-head">
+        <h3 id="community-modal-title">Создать группу</h3>
+        <button type="button" class="m3-icon btn-close-modal" title="Закрыть" aria-label="Закрыть">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+      <div class="dialog-body">
+        <label class="m3-label" for="community-title-input">Название</label>
+        <input type="text" id="community-title-input" class="m3-input" placeholder="Например: Новости tlcgram" />
+
+        <label class="m3-label" for="community-slug-input">Уникальный адрес (будет начинаться с <strong id="community-prefix-label">@group</strong>)</label>
+        <div class="m3-at-box">
+          <span id="community-at-prefix" class="at-sign">@group</span>
+          <input type="text" id="community-slug-input" placeholder="имя" autocomplete="off" />
+        </div>
+        <div id="community-msg" class="m3-error"></div>
+      </div>
+      <div class="dialog-foot">
+        <button type="button" class="m3-btn-text btn-close-modal">Отмена</button>
+        <button type="button" id="btn-submit-community" class="m3-btn-primary">Создать</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Модалка информации о канале / группе (аватарка, число юзеров, Отписаться) -->
+  <div id="modal-room-info" class="m3-backdrop">
+    <div class="m3-dialog">
+      <div class="dialog-head">
+        <h3 id="info-modal-kind">Информация</h3>
+        <button type="button" class="m3-icon btn-close-modal" title="Закрыть" aria-label="Закрыть">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+      <div class="dialog-body">
+        <div class="settings-profile-card">
+          <div id="info-avatar-preview" class="m3-avatar settings-avatar-lg">@</div>
+          <input type="file" id="room-avatar-picker" accept="image/*" class="hidden" />
+          <div class="settings-profile-info">
+            <strong id="info-title-text" class="info-title-main"></strong>
+            <div id="info-handle-text" class="info-handle-sub"></div>
+            <div id="info-members-count" class="info-count-sub"></div>
+            <div id="info-owner-avatar-btns" class="settings-avatar-btns hidden">
+              <button type="button" id="btn-pick-room-avatar" class="m3-btn-tonal sm">Изменить фото</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="m3-label">Участники</div>
+        <div id="info-members-list" class="info-members-list"></div>
+
+        <div class="unsub-footer-box">
+          <button type="button" id="btn-leave-community" class="btn-unsubscribe-red">Отписаться</button>
+        </div>
       </div>
     </div>
   </div>
