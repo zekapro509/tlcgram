@@ -119,13 +119,176 @@ document.addEventListener("DOMContentLoaded", function () {
   var contextTargetMsg = null, forwardTargetMsg = null, chatToDeleteTarget = null;
   var creatingCommunityKind = "group", cropTargetMode = "profile", sending = false, loopTimer = null;
 
-  function openModal(el) { if (el) el.classList.add("open"); }
-  function closeModal(el) { if (el) el.classList.remove("open"); }
+  // ==========================================
+  // ИЕРАРХИЧЕСКАЯ НАВИГАЦИЯ (КНОПКА «НАЗАД» НА ANDROID / ПК / В БРАУЗЕРЕ)
+  // ==========================================
+  var navStack = [];
+  var ignorePopCount = 0;
+
+  try {
+    history.replaceState({ tlcDepth: 0 }, "");
+  } catch (e) {}
+
+  function pushNav(layer) {
+    navStack.push(layer);
+    try {
+      history.pushState({ tlcDepth: navStack.length }, "");
+    } catch (e) {}
+  }
+
+  function syncHistoryBack(steps) {
+    if (!steps || steps <= 0) return;
+    ignorePopCount += steps;
+    try {
+      history.go(-steps);
+    } catch (e) {
+      ignorePopCount = Math.max(0, ignorePopCount - steps);
+    }
+  }
+
+  function hasNavLayer(type, id) {
+    return navStack.some(function (item) {
+      return item.type === type && (!id || item.id === id);
+    });
+  }
+
+  function removeNavLayer(type, id) {
+    for (var i = navStack.length - 1; i >= 0; i--) {
+      if (navStack[i].type === type && (!id || navStack[i].id === id)) {
+        navStack.splice(i, 1);
+        syncHistoryBack(1);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function closeRoomUI() {
+    $("main-app").classList.remove("in-room");
+    activeChat = null;
+    $("chat-room").classList.add("hidden");
+    $("chat-placeholder").classList.remove("hidden");
+    renderChats();
+  }
+
+  function applyCloseLayerUI(layer) {
+    if (!layer) return;
+    if (layer.type === "menu") {
+      var m = $(layer.id);
+      if (m) m.classList.remove("open");
+    } else if (layer.type === "ctx") {
+      $("msg-context-backdrop").classList.remove("open");
+    } else if (layer.type === "modal") {
+      var bd = $(layer.id);
+      if (bd) {
+        if (bd === $("modal-photo")) resetPhotoTransform();
+        bd.classList.remove("open");
+      }
+    } else if (layer.type === "room") {
+      closeRoomUI();
+    }
+  }
+
+  function goBackOneStep() {
+    if (navStack.length === 0) return false;
+    var top = navStack.pop();
+    applyCloseLayerUI(top);
+    syncHistoryBack(1);
+    return true;
+  }
+
+  window.addEventListener("popstate", function () {
+    if (ignorePopCount > 0) {
+      ignorePopCount--;
+      return;
+    }
+    if (navStack.length > 0) {
+      var top = navStack.pop();
+      applyCloseLayerUI(top);
+    }
+  });
+
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape" && navStack.length > 0) {
+      e.preventDefault();
+      goBackOneStep();
+    }
+  });
+
+  function openModal(el) {
+    if (!el) return;
+    if (!el.classList.contains("open")) {
+      el.classList.add("open");
+      pushNav({ type: "modal", id: el.id });
+    }
+  }
+
+  function closeModal(el) {
+    if (!el) return;
+    if (el.classList.contains("open")) {
+      if (el === $("modal-photo")) resetPhotoTransform();
+      el.classList.remove("open");
+      removeNavLayer("modal", el.id);
+    }
+  }
+
+  function replaceModalWithRoom(modalEl, chat) {
+    if (modalEl && modalEl.classList.contains("open")) {
+      modalEl.classList.remove("open");
+      var top = navStack[navStack.length - 1];
+      if (top && top.type === "modal" && top.id === modalEl.id) {
+        if (hasNavLayer("room")) {
+          navStack.pop();
+          syncHistoryBack(1);
+        } else {
+          navStack[navStack.length - 1] = { type: "room" };
+        }
+      }
+    }
+    openRoom(chat);
+  }
+
+  function openMenu(id) {
+    var el = $(id);
+    if (!el || el.classList.contains("open")) return;
+    el.classList.add("open");
+    pushNav({ type: "menu", id: id });
+  }
+
+  function closeMenu(id) {
+    var el = $(id);
+    if (!el || !el.classList.contains("open")) return;
+    el.classList.remove("open");
+    removeNavLayer("menu", id);
+  }
+
+  function openCtxMenu() {
+    var el = $("msg-context-backdrop");
+    if (el.classList.contains("open")) return;
+    el.classList.add("open");
+    pushNav({ type: "ctx" });
+  }
+
+  function closeCtxMenu() {
+    var el = $("msg-context-backdrop");
+    if (!el.classList.contains("open")) return;
+    el.classList.remove("open");
+    removeNavLayer("ctx");
+  }
+
   function closeAllModals() {
     resetPhotoTransform();
     $("msg-context-backdrop").classList.remove("open");
     $("fab-menu").classList.remove("open");
-    document.querySelectorAll(".m3-backdrop").forEach(closeModal);
+    $("attach-menu").classList.remove("open");
+    document.querySelectorAll(".m3-backdrop").forEach(function (el) {
+      el.classList.remove("open");
+    });
+    if (navStack.length > 0) {
+      var steps = navStack.length;
+      navStack = [];
+      syncHistoryBack(steps);
+    }
   }
 
   function renderAvatar(el, label, url) {
@@ -167,7 +330,7 @@ document.addEventListener("DOMContentLoaded", function () {
   // ==========================================
   var searchTimer = null;
   $("btn-fab-search").onclick = function () {
-    $("fab-menu").classList.remove("open");
+    closeMenu("fab-menu");
     $("global-search-input").value = "";
     $("global-search-results").innerHTML = "";
     openModal($("modal-search"));
@@ -223,7 +386,6 @@ document.addEventListener("DOMContentLoaded", function () {
         row.appendChild(av); row.appendChild(box);
 
         row.onclick = function () {
-          closeModal($("modal-search"));
           api("/api/chats", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
@@ -231,7 +393,7 @@ document.addEventListener("DOMContentLoaded", function () {
           }).then(function (r) {
             if (r.ok && r.data.chat) {
               if (r.data.chat.kind === "dm") syncChats();
-              openRoom(r.data.chat);
+              replaceModalWithRoom($("modal-search"), r.data.chat);
             }
           });
         };
@@ -412,10 +574,9 @@ document.addEventListener("DOMContentLoaded", function () {
       closeModal($("modal-room-info"));
       toggleCommunitySubscription(chat, false);
       if (activeChat && activeChat.room_id === chat.room_id) {
-        activeChat = null; lastId = 0; roomMessagesMap = {};
-        $("main-app").classList.remove("in-room");
-        $("chat-room").classList.add("hidden");
-        $("chat-placeholder").classList.remove("hidden");
+        lastId = 0; roomMessagesMap = {};
+        if (!removeNavLayer("room")) closeRoomUI();
+        else closeRoomUI();
       }
       return;
     }
@@ -426,10 +587,9 @@ document.addEventListener("DOMContentLoaded", function () {
       closeModal($("modal-room-info"));
       chats = chats.filter(function (c) { return c.room_id !== chat.room_id; });
       if (activeChat && activeChat.room_id === chat.room_id) {
-        activeChat = null; lastId = 0; roomMessagesMap = {};
-        $("main-app").classList.remove("in-room");
-        $("chat-room").classList.add("hidden");
-        $("chat-placeholder").classList.remove("hidden");
+        lastId = 0; roomMessagesMap = {};
+        removeNavLayer("room");
+        closeRoomUI();
       }
       renderChats();
     });
@@ -446,15 +606,19 @@ document.addEventListener("DOMContentLoaded", function () {
   // ==========================================
   // КАРАНДАШ И СОЗДАНИЕ СООБЩЕСТВ
   // ==========================================
-  $("btn-fab-compose").onclick = function (e) { e.stopPropagation(); $("fab-menu").classList.toggle("open"); };
+  $("btn-fab-compose").onclick = function (e) {
+    e.stopPropagation();
+    if ($("fab-menu").classList.contains("open")) closeMenu("fab-menu");
+    else openMenu("fab-menu");
+  };
   document.addEventListener("click", function (e) {
-    if (!$("fab-menu").contains(e.target) && e.target !== $("btn-fab-compose")) $("fab-menu").classList.remove("open");
-    if (!$("attach-menu").contains(e.target) && e.target !== $("btn-pick-file")) $("attach-menu").classList.remove("open");
+    if ($("fab-menu").classList.contains("open") && !$("fab-menu").contains(e.target) && e.target !== $("btn-fab-compose")) closeMenu("fab-menu");
+    if ($("attach-menu").classList.contains("open") && !$("attach-menu").contains(e.target) && e.target !== $("btn-pick-file")) closeMenu("attach-menu");
   });
 
-  $("fab-opt-dm").onclick = function () { $("fab-menu").classList.remove("open"); $("new-chat-user").value = ""; $("new-chat-msg").textContent = ""; openModal($("modal-new-chat")); $("new-chat-user").focus(); };
-  $("fab-opt-group").onclick = function () { $("fab-menu").classList.remove("open"); openCommunityModal("group"); };
-  $("fab-opt-channel").onclick = function () { $("fab-menu").classList.remove("open"); openCommunityModal("channel"); };
+  $("fab-opt-dm").onclick = function () { closeMenu("fab-menu"); $("new-chat-user").value = ""; $("new-chat-msg").textContent = ""; openModal($("modal-new-chat")); $("new-chat-user").focus(); };
+  $("fab-opt-group").onclick = function () { closeMenu("fab-menu"); openCommunityModal("group"); };
+  $("fab-opt-channel").onclick = function () { closeMenu("fab-menu"); openCommunityModal("channel"); };
 
   function openCommunityModal(kind) {
     creatingCommunityKind = kind;
@@ -474,10 +638,9 @@ document.addEventListener("DOMContentLoaded", function () {
       body: JSON.stringify({ owner: currentUser, kind: creatingCommunityKind, handle: "@" + creatingCommunityKind + slug, title: title, bio: bio })
     }).then(function (res) {
       if (!res.ok) { $("community-msg").textContent = res.data.error || "Ошибка"; return; }
-      closeModal($("modal-create-community"));
       chats.unshift(res.data.chat);
       renderChats();
-      openRoom(res.data.chat);
+      replaceModalWithRoom($("modal-create-community"), res.data.chat);
     });
   };
 
@@ -504,9 +667,15 @@ document.addEventListener("DOMContentLoaded", function () {
 
   $("form-login").onsubmit = function (e) { e.preventDefault(); authSubmit("/api/auth/login", $("login-user"), $("login-pass"), $("login-msg")); };
   $("form-register").onsubmit = function (e) { e.preventDefault(); authSubmit("/api/auth/register", $("reg-user"), $("reg-pass"), $("reg-msg")); };
-  $("form-switch-account").onsubmit = function (e) { e.preventDefault(); authSubmit("/api/auth/login", $("switch-user"), $("switch-pass"), $("switch-msg"), function () { closeModal($("modal-switch-account")); }); };
+  $("form-switch-account").onsubmit = function (e) {
+    e.preventDefault();
+    authSubmit("/api/auth/login", $("switch-user"), $("switch-pass"), $("switch-msg"), function () {
+      closeAllModals();
+    });
+  };
 
   function showMainApp(username) {
+    closeAllModals();
     currentUser = normAt(username);
     saveSession(currentUser);
     renderHandle($("current-user-chip"), currentUser);
@@ -554,7 +723,7 @@ document.addEventListener("DOMContentLoaded", function () {
   $("open-settings-auth").onclick = openSettings;
   $("open-settings-app").onclick = openSettings;
   $("btn-logout").onclick = function () { localStorage.removeItem("tlcgram_active_user"); showAuthScreen(); };
-  $("btn-open-switch").onclick = function () { closeModal($("modal-settings")); openModal($("modal-switch-account")); };
+  $("btn-open-switch").onclick = function () { openModal($("modal-switch-account")); };
 
   $("btn-save-settings").onclick = function () {
     serverUrl = setServerUrl($("settings-server").value);
@@ -654,12 +823,16 @@ document.addEventListener("DOMContentLoaded", function () {
     activeChat = chat; lastId = 0; lastUpdatedSync = 0; peerReadUpTo = Number(chat.peer_read_up_to || 0);
     roomMessagesMap = {}; clearContext(); clearAttach(); $("messages-list").innerHTML = "";
     $("main-app").classList.add("in-room"); $("chat-placeholder").classList.add("hidden"); $("chat-room").classList.remove("hidden");
+    if (!hasNavLayer("room")) {
+      pushNav({ type: "room" });
+    }
     applyRoomHeader(chat.server_time); renderChats(); pollMessages(true);
   }
 
   $("btn-back").onclick = function () {
-    $("main-app").classList.remove("in-room"); activeChat = null;
-    $("chat-room").classList.add("hidden"); $("chat-placeholder").classList.remove("hidden"); renderChats();
+    if (!goBackOneStep()) {
+      closeRoomUI();
+    }
   };
 
   $("btn-create-chat").onclick = function () {
@@ -668,9 +841,8 @@ document.addEventListener("DOMContentLoaded", function () {
     api("/api/chats", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ me: currentUser, peer: "@" + slug, preview: true }) })
       .then(function (r) {
         if (!r.ok) { $("new-chat-msg").textContent = r.data.error || "Не найдено"; return; }
-        closeModal($("modal-new-chat"));
         if (r.data.chat.kind === "dm") syncChats();
-        openRoom(r.data.chat);
+        replaceModalWithRoom($("modal-new-chat"), r.data.chat);
       });
   };
 
@@ -781,44 +953,45 @@ document.addEventListener("DOMContentLoaded", function () {
     $("ctx-btn-reply").classList.toggle("hidden", kind === "channel" && !own);
     $("ctx-btn-edit").classList.toggle("hidden", !own);
     $("ctx-btn-delete").classList.toggle("hidden", kind === "channel" && !own);
-    $("msg-context-backdrop").classList.add("open");
+    openCtxMenu();
   }
 
-  $("msg-context-backdrop").onclick = function (e) { if (e.target === $("msg-context-backdrop")) $("msg-context-backdrop").classList.remove("open"); };
+  $("msg-context-backdrop").onclick = function (e) { if (e.target === $("msg-context-backdrop")) closeCtxMenu(); };
   function clearContext() { replyTarget = null; editTarget = null; $("context-bar").classList.add("hidden"); }
   $("btn-cancel-context").onclick = function () { if (editTarget) $("msg-input").value = ""; clearContext(); };
 
   $("ctx-btn-reply").onclick = function () {
-    $("msg-context-backdrop").classList.remove("open");
+    closeCtxMenu();
     if (!contextTargetMsg) return;
     editTarget = null; replyTarget = { id: contextTargetMsg.id, sender: contextTargetMsg.sender, text: contextTargetMsg.text || "Вложение" };
     $("context-bar-title").textContent = "Ответ для " + replyTarget.sender; $("context-bar-sub").textContent = replyTarget.text; $("context-bar").classList.remove("hidden"); $("msg-input").focus();
   };
 
   $("ctx-btn-edit").onclick = function () {
-    $("msg-context-backdrop").classList.remove("open");
+    closeCtxMenu();
     if (!contextTargetMsg) return;
     replyTarget = null; editTarget = contextTargetMsg;
     $("context-bar-title").textContent = "Редактирование"; $("context-bar-sub").textContent = editTarget.text || ""; $("context-bar").classList.remove("hidden"); $("msg-input").value = editTarget.text || ""; $("msg-input").focus();
   };
 
   $("ctx-btn-delete").onclick = function () {
-    $("msg-context-backdrop").classList.remove("open");
+    closeCtxMenu();
     if (!contextTargetMsg || !activeChat) return;
     api("/api/messages?room_id=" + encodeURIComponent(activeChat.room_id) + "&msg_id=" + contextTargetMsg.id, { method: "DELETE" })
       .then(function (r) { if (r.ok) { var el = $("messages-list").querySelector('.msg-bubble[data-msg-id="' + contextTargetMsg.id + '"]'); if (el) el.remove(); } });
   };
 
   $("ctx-btn-forward").onclick = function () {
-    $("msg-context-backdrop").classList.remove("open");
+    closeCtxMenu();
     forwardTargetMsg = contextTargetMsg;
     var fl = $("forward-chats-list"); fl.innerHTML = "";
     chats.filter(function (c) { return (c.kind || "dm") !== "channel" || c.owner === currentUser; }).forEach(function (c) {
       var r = document.createElement("div"); r.className = "chat-row"; r.textContent = c.title || c.peer;
       r.onclick = function () {
-        closeModal($("modal-forward"));
         var p = encryptMsg({ sender: currentUser, text: forwardTargetMsg.text || "", time: new Date().toTimeString().slice(0, 5), forwardedFrom: forwardTargetMsg.forwardedFrom || forwardTargetMsg.sender, attachment: forwardTargetMsg.attachment || null }, c.room_id);
-        api("/api/messages", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ room_id: c.room_id, payload: p, created_at: Date.now() }) }).then(function () { openRoom(c); });
+        api("/api/messages", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ room_id: c.room_id, payload: p, created_at: Date.now() }) }).then(function () {
+          replaceModalWithRoom($("modal-forward"), c);
+        });
       };
       fl.appendChild(r);
     });
@@ -826,11 +999,15 @@ document.addEventListener("DOMContentLoaded", function () {
   };
 
   // Файлы (проводник запускается сразу без выбора камеры)
-  $("btn-pick-file").onclick = function (e) { e.stopPropagation(); $("attach-menu").classList.toggle("open"); };
-  $("btn-pick-camera").onclick = function () { $("attach-menu").classList.remove("open"); $("camera-picker").value = ""; $("camera-picker").click(); };
-  $("btn-pick-gallery").onclick = function () { $("attach-menu").classList.remove("open"); $("gallery-picker").value = ""; $("gallery-picker").click(); };
+  $("btn-pick-file").onclick = function (e) {
+    e.stopPropagation();
+    if ($("attach-menu").classList.contains("open")) closeMenu("attach-menu");
+    else openMenu("attach-menu");
+  };
+  $("btn-pick-camera").onclick = function () { closeMenu("attach-menu"); $("camera-picker").value = ""; $("camera-picker").click(); };
+  $("btn-pick-gallery").onclick = function () { closeMenu("attach-menu"); $("gallery-picker").value = ""; $("gallery-picker").click(); };
   $("btn-pick-doc").onclick = function () {
-    $("attach-menu").classList.remove("open");
+    closeMenu("attach-menu");
     if (typeof window.showOpenFilePicker === "function") {
       window.showOpenFilePicker({ multiple: false, startIn: "documents" })
         .then(function (h) { return h && h[0] ? h[0].getFile() : null; })
@@ -898,7 +1075,7 @@ document.addEventListener("DOMContentLoaded", function () {
       .finally(function () { sending = false; });
   };
 
-  // Кроп аватарок
+  // Кроп аватарок (оставляем родительскую модалку под низом, чтобы «Назад» возвращал на 1 шаг вверх)
   var cropZoom = 1, cropW = 1, cropH = 1, cropBase = 1;
   function openCropper(file, mode) {
     cropTargetMode = mode;
@@ -907,7 +1084,7 @@ document.addEventListener("DOMContentLoaded", function () {
       cropW = img.naturalWidth; cropH = img.naturalHeight; cropBase = 250 / Math.min(cropW, cropH); cropZoom = 1;
       $("avatar-crop-img").src = url;
       $("avatar-crop-img").style.transform = "translate(-50%, -50%) scale(" + cropBase + ")";
-      closeModal($("modal-settings")); closeModal($("modal-room-info")); openModal($("modal-avatar-crop"));
+      openModal($("modal-avatar-crop"));
     };
     img.src = url;
   }
@@ -929,15 +1106,30 @@ document.addEventListener("DOMContentLoaded", function () {
     var body = cropTargetMode === "community" ? { room_id: activeChat.room_id, username: currentUser, avatar: dataUrl } : { username: currentUser, avatar: dataUrl };
     api(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).then(function (r) {
       if (r.ok) {
-        if (cropTargetMode === "profile") myAvatar = dataUrl;
-        closeModal($("modal-avatar-crop")); syncChats();
+        if (cropTargetMode === "profile") {
+          myAvatar = dataUrl;
+          renderAvatar($("settings-avatar-preview"), currentUser, myAvatar);
+          $("btn-remove-avatar").classList.remove("hidden");
+        } else if (activeChat) {
+          activeChat.peer_avatar = dataUrl;
+          renderAvatar($("info-avatar-preview"), activeChat.title || activeChat.peer, dataUrl);
+        }
+        closeModal($("modal-avatar-crop"));
+        syncChats();
       }
     });
   };
 
   $("btn-remove-avatar").onclick = function () {
     api("/api/auth/avatar", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username: currentUser, avatar: "" }) })
-      .then(function (r) { if (r.ok) { myAvatar = ""; openSettings(); } });
+      .then(function (r) {
+        if (r.ok) {
+          myAvatar = "";
+          renderAvatar($("settings-avatar-preview"), currentUser, "");
+          $("btn-remove-avatar").classList.add("hidden");
+          syncChats();
+        }
+      });
   };
 
   // ==========================================
@@ -1011,14 +1203,12 @@ document.addEventListener("DOMContentLoaded", function () {
   document.querySelectorAll(".btn-close-modal").forEach(function (b) {
     b.onclick = function () {
       var bd = b.closest(".m3-backdrop");
-      if (bd === $("modal-photo")) resetPhotoTransform();
       closeModal(bd);
     };
   });
   document.querySelectorAll(".m3-backdrop").forEach(function (bd) {
     bd.onclick = function (e) {
       if (e.target === bd) {
-        if (bd === $("modal-photo")) resetPhotoTransform();
         closeModal(bd);
       }
     };
