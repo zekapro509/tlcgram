@@ -44,6 +44,79 @@ html, body {
   display: none;
 }
 
+/* Галочка у эксклюзивных аккаунтов */
+.handle-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.handle-text {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.verified-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border: none;
+  border-radius: 9999px;
+  background: transparent;
+  color: currentColor;
+  opacity: 0.85;
+  cursor: pointer;
+  flex-shrink: 0;
+  padding: 0;
+  transition: opacity 0.15s ease, transform 0.15s ease;
+}
+
+.verified-badge:hover {
+  opacity: 1;
+  transform: scale(1.12);
+}
+
+/* Сохранённые аккаунты */
+.saved-accounts-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.saved-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.saved-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 9999px;
+  border: 1px solid var(--border);
+  background: var(--surf-high);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.saved-chip:hover {
+  background: var(--surf-highest);
+}
+
+.saved-chip.current {
+  border-color: var(--primary);
+  color: var(--primary);
+}
+
 /* Экран входа / регистрации */
 .auth-screen {
   width: 100%;
@@ -219,15 +292,16 @@ html, body {
 }
 
 .user-chip {
+  display: inline-flex;
+  align-items: center;
   font-size: 12px;
   font-weight: 500;
   background: var(--surf-high);
   color: var(--primary);
   padding: 4px 10px;
   border-radius: 9999px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  max-width: 190px;
+  min-width: 0;
 }
 
 .m3-fab {
@@ -248,22 +322,17 @@ html, body {
   border-radius: 9999px;
   background: transparent;
   color: var(--muted);
-  font-size: 18px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
   flex-shrink: 0;
+  transition: background-color 0.15s ease, color 0.15s ease;
 }
 
 .m3-icon:hover {
   background: var(--surf-highest);
   color: var(--text);
-}
-
-.m3-icon.danger:hover {
-  background: var(--err-cont);
-  color: var(--on-err-cont);
 }
 
 .chats-container {
@@ -327,11 +396,11 @@ html, body {
 }
 
 .chat-row-name {
+  display: flex;
+  align-items: center;
   font-size: 15px;
   font-weight: 600;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  min-width: 0;
 }
 
 .chat-row-sub {
@@ -402,7 +471,13 @@ html, body {
   min-width: 0;
 }
 
+.room-peer-info {
+  min-width: 0;
+}
+
 .room-peer-info h3 {
+  display: flex;
+  align-items: center;
   font-size: 16px;
   font-weight: 600;
 }
@@ -553,6 +628,7 @@ html, body {
 }
 
 .composer-form {
+  position: relative;
   padding: 10px 12px;
   display: flex;
   align-items: center;
@@ -562,6 +638,54 @@ html, body {
   flex-shrink: 0;
 }
 
+/* Меню выбора: Камера / Галерея / Файл */
+.attach-menu {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 12px;
+  background: var(--surf-high);
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 170px;
+  z-index: 40;
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(8px) scale(0.96);
+  transform-origin: bottom left;
+  transition: opacity 0.18s ease, transform 0.18s ease, visibility 0.18s ease;
+}
+
+.attach-menu.open {
+  opacity: 1;
+  visibility: visible;
+  transform: translateY(0) scale(1);
+}
+
+.attach-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  height: 42px;
+  padding: 0 14px;
+  border: none;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+  text-align: left;
+}
+
+.attach-menu-item:hover {
+  background: var(--surf-highest);
+}
+
 .m3-attach {
   width: 46px;
   height: 46px;
@@ -569,12 +693,15 @@ html, body {
   border-radius: 9999px;
   background: var(--surf-high);
   color: var(--text);
-  font-size: 19px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
   flex-shrink: 0;
+}
+
+.m3-attach:hover {
+  background: var(--surf-highest);
 }
 
 .composer-input-wrap {
@@ -604,7 +731,6 @@ html, body {
   border-radius: 9999px;
   background: var(--primary);
   color: var(--on-primary);
-  font-size: 18px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -612,7 +738,7 @@ html, body {
   flex-shrink: 0;
 }
 
-/* Модальные окна */
+/* Модальные окна с плавным появлением */
 .m3-backdrop {
   position: fixed;
   inset: 0;
@@ -622,6 +748,16 @@ html, body {
   justify-content: center;
   z-index: 100;
   padding: 16px;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 0.22s ease, visibility 0.22s ease;
+}
+
+.m3-backdrop.open {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
 }
 
 .m3-dialog {
@@ -633,17 +769,40 @@ html, body {
   display: flex;
   flex-direction: column;
   gap: 16px;
+  transform: translateY(10px) scale(0.95);
+  transition: transform 0.22s cubic-bezier(0.2, 0, 0, 1);
+}
+
+.m3-backdrop.open .m3-dialog,
+.m3-backdrop.open .photo-dialog {
+  transform: translateY(0) scale(1);
 }
 
 .dialog-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
 }
 
 .dialog-head h3 {
   font-size: 20px;
   font-weight: 500;
+}
+
+.badge-modal-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--primary);
+}
+
+.badge-modal-text {
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--text);
 }
 
 .dialog-body {
@@ -663,6 +822,8 @@ html, body {
 }
 
 .user-box strong {
+  display: inline-flex;
+  align-items: center;
   color: var(--primary);
 }
 
@@ -695,6 +856,7 @@ html, body {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
+  margin-top: 4px;
 }
 
 .m3-btn-primary {
@@ -756,6 +918,8 @@ html, body {
   flex-direction: column;
   gap: 12px;
   overflow: hidden;
+  transform: translateY(10px) scale(0.95);
+  transition: transform 0.22s cubic-bezier(0.2, 0, 0, 1);
 }
 
 .photo-head {
@@ -783,10 +947,6 @@ html, body {
   justify-content: flex-end;
   gap: 6px;
   flex-shrink: 0;
-}
-
-.photo-actions .m3-btn-text {
-  padding: 0 12px;
 }
 
 .photo-actions .m3-btn-tonal {
