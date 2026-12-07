@@ -46,7 +46,7 @@
         <button type="submit" id="login-submit" class="m3-btn-primary m3-full">Войти</button>
       </form>
 
-      <!-- Форма регистрации -->
+      <!-- Форма регистрации (без загрузки аватарки) -->
       <form id="form-register" class="auth-form hidden">
         <label class="m3-label" for="reg-user">Придумайте юзернейм</label>
         <div class="m3-at-box">
@@ -122,6 +122,21 @@
 
         <div id="messages-list" class="messages-list"></div>
 
+        <!-- Плашка ответа или редактирования над полем ввода -->
+        <div id="context-bar" class="context-bar hidden">
+          <div class="context-bar-line"></div>
+          <div class="context-bar-body">
+            <div id="context-bar-title" class="context-bar-title">Ответ</div>
+            <div id="context-bar-sub" class="context-bar-sub"></div>
+          </div>
+          <button type="button" id="btn-cancel-context" class="m3-icon" title="Отменить" aria-label="Отменить">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="18" y1="6" x2="6" y2="18"></line>
+              <line x1="6" y1="6" x2="18" y2="18"></line>
+            </svg>
+          </button>
+        </div>
+
         <div id="attach-bar" class="attach-bar hidden">
           <div id="attach-info" class="attach-info"></div>
           <button type="button" id="btn-clear-attach" class="m3-icon" title="Убрать файл" aria-label="Убрать файл">
@@ -133,7 +148,6 @@
         </div>
 
         <form id="composer-form" class="composer-form">
-          <!-- Скрытые инпуты для камеры, галереи и файлов (без фото и видео в Файлах) -->
           <input type="file" id="camera-picker" accept="image/*" capture="environment" class="hidden" />
           <input type="file" id="gallery-picker" accept="image/*" class="hidden" />
           <input type="file" id="file-picker" accept="application/*,text/*,audio/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.odt,.ods,.odp,.txt,.rtf,.csv,.tsv,.json,.xml,.yaml,.yml,.md,.log,.ini,.cfg,.conf,.zip,.rar,.7z,.tar,.gz,.bz2,.xz,.apk,.exe,.msi,.dmg,.iso,.bin,.db,.sqlite,.sql,.py,.js,.jsx,.tsx,.html,.htm,.css,.scss,.c,.cpp,.h,.hpp,.cs,.java,.kt,.go,.rs,.php,.rb,.sh,.bat,.ps1,.mp3,.wav,.flac,.aac,.m4a,.opus,.wma,.ttf,.otf,.woff,.woff2" class="hidden" />
@@ -183,7 +197,43 @@
     </main>
   </div>
 
-  <!-- Модалка настроек -->
+  <!-- Контекстное меню сообщения (при зажатии) -->
+  <div id="msg-context-backdrop" class="msg-ctx-backdrop">
+    <div id="msg-context-menu" class="msg-ctx-menu">
+      <button type="button" id="ctx-btn-reply" class="msg-ctx-item">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <polyline points="9 17 4 12 9 7"></polyline>
+          <path d="M20 18v-2a4 4 0 0 0-4-4H4"></path>
+        </svg>
+        <span>Ответить</span>
+      </button>
+      <button type="button" id="ctx-btn-forward" class="msg-ctx-item">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <polyline points="15 17 20 12 15 7"></polyline>
+          <path d="M4 18v-2a4 4 0 0 1 4-4h12"></path>
+        </svg>
+        <span>Переслать</span>
+      </button>
+      <button type="button" id="ctx-btn-edit" class="msg-ctx-item">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 20h9"></path>
+          <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path>
+        </svg>
+        <span>Редактировать</span>
+      </button>
+      <button type="button" id="ctx-btn-delete" class="msg-ctx-item">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <polyline points="3 6 5 6 21 6"></polyline>
+          <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path>
+          <path d="M10 11v6"></path>
+          <path d="M14 11v6"></path>
+        </svg>
+        <span>Удалить</span>
+      </button>
+    </div>
+  </div>
+
+  <!-- Модалка настроек (с настройкой круглой аватарки) -->
   <div id="modal-settings" class="m3-backdrop">
     <div class="m3-dialog">
       <div class="dialog-head">
@@ -196,9 +246,19 @@
         </button>
       </div>
       <div class="dialog-body">
-        <div id="settings-user-box" class="user-box hidden">
-          <span>Аккаунт:</span>
-          <strong id="settings-user-val"></strong>
+        <!-- Блок профиля и аватарки (показывается только после входа в аккаунт) -->
+        <div id="settings-profile-card" class="settings-profile-card hidden">
+          <div class="settings-avatar-wrap">
+            <div id="settings-avatar-preview" class="m3-avatar settings-avatar-lg">@</div>
+            <input type="file" id="avatar-picker" accept="image/*" class="hidden" />
+          </div>
+          <div class="settings-profile-info">
+            <strong id="settings-user-val"></strong>
+            <div class="settings-avatar-btns">
+              <button type="button" id="btn-pick-avatar" class="m3-btn-tonal sm">Изменить фото</button>
+              <button type="button" id="btn-remove-avatar" class="m3-btn-text sm hidden">Удалить</button>
+            </div>
+          </div>
         </div>
 
         <label class="m3-label" for="settings-server">Адрес сервера</label>
@@ -218,6 +278,51 @@
         <button type="button" class="m3-btn-text btn-close-modal">Отмена</button>
         <button type="button" id="btn-save-settings" class="m3-btn-primary">Сохранить</button>
       </div>
+    </div>
+  </div>
+
+  <!-- Модалка кадрирования круглой аватарки (как в Telegram) -->
+  <div id="modal-avatar-crop" class="m3-backdrop">
+    <div class="m3-dialog avatar-crop-dialog">
+      <div class="dialog-head">
+        <h3>Фото профиля</h3>
+        <button type="button" class="m3-icon btn-close-modal" title="Закрыть" aria-label="Закрыть">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+      <div class="avatar-crop-hint">Двигайте и масштабируйте пальцами</div>
+      <div id="avatar-crop-stage" class="avatar-crop-stage">
+        <img id="avatar-crop-img" src="" alt="Аватар" />
+        <div class="avatar-crop-mask"></div>
+      </div>
+      <div class="avatar-zoom-row">
+        <span class="zoom-label">-</span>
+        <input type="range" id="avatar-zoom-slider" min="1" max="5" step="0.02" value="1" />
+        <span class="zoom-label">+</span>
+      </div>
+      <div class="dialog-foot">
+        <button type="button" class="m3-btn-text btn-close-modal">Отмена</button>
+        <button type="button" id="btn-save-avatar" class="m3-btn-primary">Готово</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Модалка пересылки сообщения -->
+  <div id="modal-forward" class="m3-backdrop">
+    <div class="m3-dialog">
+      <div class="dialog-head">
+        <h3>Переслать в...</h3>
+        <button type="button" class="m3-icon btn-close-modal" title="Закрыть" aria-label="Закрыть">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+      <div id="forward-chats-list" class="forward-chats-list"></div>
     </div>
   </div>
 
