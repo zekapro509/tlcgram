@@ -11,13 +11,8 @@ const CryptoEngine = (() => {
     0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
   ]);
 
-  function rotr(x, n) {
-    return (x >>> n) | (x << (32 - n));
-  }
-
-  function rotl(x, n) {
-    return (x << n) | (x >>> (32 - n));
-  }
+  const rotr = (x, n) => (x >>> n) | (x << (32 - n));
+  const rotl = (x, n) => (x << n) | (x >>> (32 - n));
 
   function sha256(msg) {
     const bitLen = msg.length * 8;
@@ -34,28 +29,22 @@ const CryptoEngine = (() => {
     const w = new Uint32Array(64);
 
     for (let offset = 0; offset < padLen; offset += 64) {
-      for (let i = 0; i < 16; i++) {
-        w[i] = view.getUint32(offset + i * 4, false);
-      }
+      for (let i = 0; i < 16; i++) w[i] = view.getUint32(offset + i * 4, false);
       for (let i = 16; i < 64; i++) {
         const s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >>> 3);
         const s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >>> 10);
         w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
       }
-
       let a = h0, b = h1, c = h2, d = h3, e = h4, f = h5, g = h6, h = h7;
       for (let i = 0; i < 64; i++) {
         const S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
         const ch = (e & f) ^ (~e & g);
-        const temp1 = (h + S1 + ch + K[i] + w[i]) >>> 0;
+        const t1 = (h + S1 + ch + K[i] + w[i]) >>> 0;
         const S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
         const maj = (a & b) ^ (a & c) ^ (b & c);
-        const temp2 = (S0 + maj) >>> 0;
-
-        h = g; g = f; f = e; e = (d + temp1) >>> 0;
-        d = c; c = b; b = a; a = (temp1 + temp2) >>> 0;
+        const t2 = (S0 + maj) >>> 0;
+        h = g; g = f; f = e; e = (d + t1) >>> 0; d = c; c = b; b = a; a = (t1 + t2) >>> 0;
       }
-
       h0 = (h0 + a) >>> 0; h1 = (h1 + b) >>> 0; h2 = (h2 + c) >>> 0; h3 = (h3 + d) >>> 0;
       h4 = (h4 + e) >>> 0; h5 = (h5 + f) >>> 0; h6 = (h6 + g) >>> 0; h7 = (h7 + h) >>> 0;
     }
@@ -67,7 +56,7 @@ const CryptoEngine = (() => {
   }
 
   function hmacSha256(key, data) {
-    let k = key.length > 64 ? sha256(key) : key;
+    const k = key.length > 64 ? sha256(key) : key;
     const ipad = new Uint8Array(64);
     const opad = new Uint8Array(64);
     for (let i = 0; i < 64; i++) {
@@ -78,11 +67,9 @@ const CryptoEngine = (() => {
     const inner = new Uint8Array(64 + data.length);
     inner.set(ipad);
     inner.set(data, 64);
-    const innerHash = sha256(inner);
-
     const outer = new Uint8Array(64 + 32);
     outer.set(opad);
-    outer.set(innerHash, 64);
+    outer.set(sha256(inner), 64);
     return sha256(outer);
   }
 
@@ -96,7 +83,6 @@ const CryptoEngine = (() => {
       const saltBlock = new Uint8Array(saltBytes.length + 4);
       saltBlock.set(saltBytes);
       new DataView(saltBlock.buffer).setUint32(saltBytes.length, block, false);
-
       let u = hmacSha256(passBytes, saltBlock);
       const t = new Uint8Array(u);
       for (let i = 1; i < 4000; i++) {
@@ -105,288 +91,288 @@ const CryptoEngine = (() => {
       }
       out.set(t, (block - 1) * 32);
     }
-
-    return {
-      encKey: out.slice(0, 32),
-      macKey: out.slice(32, 64),
-    };
+    return { encKey: out.slice(0, 32), macKey: out.slice(32, 64) };
   }
 
   function chacha20Xor(key32, nonce12, data) {
     const out = new Uint8Array(data.length);
     const keyView = new DataView(key32.buffer, key32.byteOffset, 32);
     const nonceView = new DataView(nonce12.buffer, nonce12.byteOffset, 12);
-
-    const state = new Uint32Array(16);
-    state[0] = 0x61707865;
-    state[1] = 0x3320646e;
-    state[2] = 0x79622d32;
-    state[3] = 0x6b206574;
+    const state = new Uint32Array([
+      0x61707865, 0x3320646e, 0x79622d32, 0x6b206574,
+      0, 0, 0, 0, 0, 0, 0, 0, 0,
+      nonceView.getUint32(0, true), nonceView.getUint32(4, true), nonceView.getUint32(8, true),
+    ]);
     for (let i = 0; i < 8; i++) state[4 + i] = keyView.getUint32(i * 4, true);
-    state[13] = nonceView.getUint32(0, true);
-    state[14] = nonceView.getUint32(4, true);
-    state[15] = nonceView.getUint32(8, true);
 
     const working = new Uint32Array(16);
-    const keystreamBytes = new Uint8Array(working.buffer);
-
-    function qr(x, a, b, c, d) {
+    const ksBytes = new Uint8Array(working.buffer);
+    const qr = (x, a, b, c, d) => {
       x[a] = (x[a] + x[b]) >>> 0; x[d] = rotl(x[d] ^ x[a], 16);
       x[c] = (x[c] + x[d]) >>> 0; x[b] = rotl(x[b] ^ x[c], 12);
       x[a] = (x[a] + x[b]) >>> 0; x[d] = rotl(x[d] ^ x[a], 8);
       x[c] = (x[c] + x[d]) >>> 0; x[b] = rotl(x[b] ^ x[c], 7);
-    }
+    };
 
     let counter = 1;
     for (let offset = 0; offset < data.length; offset += 64) {
-      state[12] = counter >>> 0;
-      counter++;
+      state[12] = counter++ >>> 0;
       working.set(state);
-
       for (let r = 0; r < 10; r++) {
-        qr(working, 0, 4, 8, 12);
-        qr(working, 1, 5, 9, 13);
-        qr(working, 2, 6, 10, 14);
-        qr(working, 3, 7, 11, 15);
-        qr(working, 0, 5, 10, 15);
-        qr(working, 1, 6, 11, 12);
-        qr(working, 2, 7, 8, 13);
-        qr(working, 3, 4, 9, 14);
+        qr(working, 0, 4, 8, 12); qr(working, 1, 5, 9, 13); qr(working, 2, 6, 10, 14); qr(working, 3, 7, 11, 15);
+        qr(working, 0, 5, 10, 15); qr(working, 1, 6, 11, 12); qr(working, 2, 7, 8, 13); qr(working, 3, 4, 9, 14);
       }
-
       for (let i = 0; i < 16; i++) working[i] = (working[i] + state[i]) >>> 0;
-
-      const blockLen = Math.min(64, data.length - offset);
-      for (let i = 0; i < blockLen; i++) {
-        out[offset + i] = data[offset + i] ^ keystreamBytes[i];
-      }
+      const len = Math.min(64, data.length - offset);
+      for (let i = 0; i < len; i++) out[offset + i] = data[offset + i] ^ ksBytes[i];
     }
     return out;
   }
 
   function bytesToBase64(bytes) {
-    let binary = "";
-    const chunkSize = 0x8000;
-    for (let i = 0; i < bytes.length; i += chunkSize) {
-      const slice = bytes.subarray(i, i + chunkSize);
-      binary += String.fromCharCode.apply(null, slice);
+    let bin = "";
+    for (let i = 0; i < bytes.length; i += 0x8000) {
+      bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
     }
-    return btoa(binary);
+    return btoa(bin);
   }
 
   function base64ToBytes(b64) {
-    const binary = atob(b64);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
     return bytes;
   }
 
   function encryptObject(obj, keys) {
-    const plainBytes = new TextEncoder().encode(JSON.stringify(obj));
+    const plain = new TextEncoder().encode(JSON.stringify(obj));
     const nonce = window.crypto.getRandomValues(new Uint8Array(12));
-    const cipherBytes = chacha20Xor(keys.encKey, nonce, plainBytes);
-
-    const authInput = new Uint8Array(12 + cipherBytes.length);
-    authInput.set(nonce);
-    authInput.set(cipherBytes, 12);
-    const mac = hmacSha256(keys.macKey, authInput);
-
-    return {
-      v: 2,
-      n: bytesToBase64(nonce),
-      m: bytesToBase64(mac),
-      c: bytesToBase64(cipherBytes),
-    };
+    const cipher = chacha20Xor(keys.encKey, nonce, plain);
+    const auth = new Uint8Array(12 + cipher.length);
+    auth.set(nonce);
+    auth.set(cipher, 12);
+    return { v: 2, n: bytesToBase64(nonce), m: bytesToBase64(hmacSha256(keys.macKey, auth)), c: bytesToBase64(cipher) };
   }
 
   function decryptObject(payload, keys) {
     const nonce = base64ToBytes(payload.n);
     const mac = base64ToBytes(payload.m);
-    const cipherBytes = base64ToBytes(payload.c);
-
-    const authInput = new Uint8Array(12 + cipherBytes.length);
-    authInput.set(nonce);
-    authInput.set(cipherBytes, 12);
-    const expectedMac = hmacSha256(keys.macKey, authInput);
-
+    const cipher = base64ToBytes(payload.c);
+    const auth = new Uint8Array(12 + cipher.length);
+    auth.set(nonce);
+    auth.set(cipher, 12);
+    const expMac = hmacSha256(keys.macKey, auth);
     let diff = 0;
-    for (let i = 0; i < 32; i++) diff |= mac[i] ^ expectedMac[i];
-    if (diff !== 0) throw new Error("Ошибка расшифровки");
-
-    const plainBytes = chacha20Xor(keys.encKey, nonce, cipherBytes);
-    return JSON.parse(new TextDecoder().decode(plainBytes));
+    for (let i = 0; i < 32; i++) diff |= mac[i] ^ expMac[i];
+    if (diff !== 0) throw new Error("Bad MAC");
+    return JSON.parse(new TextDecoder().decode(chacha20Xor(keys.encKey, nonce, cipher)));
   }
 
   return { deriveKeys, encryptObject, decryptObject };
 })();
 
-// === Константы ===
+// === Настройки и состояние ===
 const DEFAULT_SERVER_URL = "http://192.168.0.186:8080";
-const DEFAULT_HANDLE = "tlc_zekapro509";
-const MAX_PHOTO_PIXELS = 12_000_000; // 12 МП
-const MAX_FILE_BYTES = 10 * 1024 * 1024; // 10 МБ
-const VIDEO_EXTENSIONS = [".mp4", ".mov", ".avi", ".mkv", ".webm", ".wmv", ".flv", ".3gp", ".m4v"];
+const MAX_PHOTO_PIXELS = 12_000_000;
+const MAX_FILE_BYTES = 10 * 1024 * 1024;
+const VIDEO_EXT = [".mp4", ".mov", ".avi", ".mkv", ".webm", ".wmv", ".flv", ".3gp", ".m4v"];
 
-function sanitizeHandle(raw) {
-  return String(raw || "")
-    .replace(/^@+/, "")
-    .replace(/[^a-zA-Z0-9_]/g, "")
-    .toLowerCase();
-}
+const sanitizeHandle = (raw) => String(raw || "").replace(/^@+/, "").replace(/[^a-zA-Z0-9_]/g, "").toLowerCase();
 
-function formatUsername(raw) {
-  const clean = sanitizeHandle(raw) || DEFAULT_HANDLE;
-  return `@${clean}`;
-}
-
-// === Локальные настройки ===
 const LocalPrefs = {
-  getUsername() {
-    const saved = localStorage.getItem("tlcgram_username");
-    return formatUsername(saved || DEFAULT_HANDLE);
-  },
-  setUsername(raw) {
-    const formatted = formatUsername(raw);
-    localStorage.setItem("tlcgram_username", formatted);
-    return formatted;
-  },
-  getServerUrl() {
-    return localStorage.getItem("tlcgram_server_url") || DEFAULT_SERVER_URL;
-  },
-  setServerUrl(url) {
+  getUser: () => localStorage.getItem("tlcgram_session_user") || "",
+  setUser: (u) => (u ? localStorage.setItem("tlcgram_session_user", u) : localStorage.removeItem("tlcgram_session_user")),
+  getServer: () => localStorage.getItem("tlcgram_server_url") || DEFAULT_SERVER_URL,
+  setServer: (url) => {
     const clean = (url || DEFAULT_SERVER_URL).trim().replace(/\/+$/, "");
     localStorage.setItem("tlcgram_server_url", clean);
     return clean;
   },
-  getChats() {
-    return JSON.parse(localStorage.getItem("tlcgram_chats_v2") || "[]");
-  },
-  saveChats(chats) {
-    localStorage.setItem("tlcgram_chats_v2", JSON.stringify(chats));
-  },
+  getChats: (u) => (u ? JSON.parse(localStorage.getItem(`tlcgram_chats_${u}`) || "[]") : []),
+  saveChats: (u, list) => u && localStorage.setItem(`tlcgram_chats_${u}`, JSON.stringify(list)),
 };
 
-// === Состояние ===
-let myUsername = LocalPrefs.getUsername();
-let serverUrl = LocalPrefs.getServerUrl();
-let chats = LocalPrefs.getChats();
-
-let activeChat = null;
-let activeKeys = null;
-let lastLoadedId = 0;
-let pendingAttachment = null;
-let isSending = false;
+let myUsername = LocalPrefs.getUser();
+let serverUrl = LocalPrefs.getServer();
+let chats = LocalPrefs.getChats(myUsername);
+let activeChat = null, activeKeys = null, lastLoadedId = 0, pendingAttachment = null, isSending = false, pollTimer = null;
 
 // === DOM ===
-const elApp = document.getElementById("app");
-const elMyUsernameBadge = document.getElementById("my-username-badge");
-const elChatList = document.getElementById("chat-list");
-const elEmptyState = document.getElementById("empty-state");
-const elActiveChat = document.getElementById("active-chat");
-const elRoomAvatar = document.getElementById("room-avatar");
-const elRoomTitle = document.getElementById("room-title");
-const elRoomSubtitle = document.getElementById("room-subtitle");
-const elMessages = document.getElementById("messages-container");
+const $ = (id) => document.getElementById(id);
+const elAuthScreen = $("auth-screen"), elApp = $("app");
+const elTabLogin = $("tab-login-btn"), elTabReg = $("tab-register-btn");
+const elLoginForm = $("login-form"), elRegForm = $("register-form");
+const elLoginUser = $("login-username-input"), elLoginPass = $("login-password-input"), elLoginErr = $("login-error");
+const elRegUser = $("reg-username-input"), elRegPass = $("reg-password-input"), elRegErr = $("reg-error");
 
-const elAttachmentPreview = document.getElementById("attachment-preview");
-const elAttachmentPreviewContent = document.getElementById("attachment-preview-content");
-const elFileInput = document.getElementById("file-input");
-const elMessageForm = document.getElementById("message-form");
-const elMessageInput = document.getElementById("message-input");
-const elSendBtn = document.getElementById("send-btn");
+const elMyBadge = $("my-username-badge"), elChatList = $("chat-list");
+const elEmptyState = $("empty-state"), elActiveChat = $("active-chat");
+const elRoomAvatar = $("room-avatar"), elRoomTitle = $("room-title"), elRoomSub = $("room-subtitle");
+const elMessages = $("messages-container"), elAttachPrev = $("attachment-preview"), elAttachContent = $("attachment-preview-content");
+const elFileInput = $("file-input"), elMsgForm = $("message-form"), elMsgInput = $("message-input"), elSendBtn = $("send-btn");
 
-const elSettingsModal = document.getElementById("settings-modal");
-const elSettingsUsernameInput = document.getElementById("settings-username-input");
-const elSettingsServerInput = document.getElementById("settings-server-input");
-const elSettingsStatusDot = document.getElementById("settings-status-dot");
-const elSettingsStatusText = document.getElementById("settings-status-text");
+const elSettingsModal = $("settings-modal"), elSettingsAccRow = $("settings-account-row"), elSettingsCurUser = $("settings-current-user");
+const elSettingsServer = $("settings-server-input"), elSettingsDot = $("settings-status-dot"), elSettingsText = $("settings-status-text"), elLogoutBtn = $("logout-btn");
+const elNewChatModal = $("new-chat-modal"), elNewChatUser = $("new-chat-username-input"), elNewChatErr = $("new-chat-error");
+const elLightbox = $("lightbox-modal"), elLightboxImg = $("lightbox-img"), elLightboxCap = $("lightbox-caption"), elLightboxDl = $("lightbox-download-btn");
 
-const elNewChatModal = document.getElementById("new-chat-modal");
-const elNewChatUsernameInput = document.getElementById("new-chat-username-input");
-const elNewChatError = document.getElementById("new-chat-error");
-
-const elLightboxModal = document.getElementById("lightbox-modal");
-const elLightboxImg = document.getElementById("lightbox-img");
-const elLightboxCaption = document.getElementById("lightbox-caption");
-const elLightboxDownloadBtn = document.getElementById("lightbox-download-btn");
-
-// === Защита поля ввода от удаления @ ===
-function bindAtHandleInput(inputEl) {
-  inputEl.addEventListener("input", () => {
-    const clean = sanitizeHandle(inputEl.value);
-    if (inputEl.value !== clean) {
-      inputEl.value = clean;
-    }
+[elLoginUser, elRegUser, elNewChatUser].forEach((inp) => {
+  inp.addEventListener("input", () => {
+    const clean = sanitizeHandle(inp.value);
+    if (inp.value !== clean) inp.value = clean;
   });
-}
+});
 
-bindAtHandleInput(elSettingsUsernameInput);
-bindAtHandleInput(elNewChatUsernameInput);
+// === Вход и регистрация ===
+elTabLogin.onclick = () => {
+  elTabLogin.classList.add("active");
+  elTabReg.classList.remove("active");
+  elLoginForm.classList.remove("hidden");
+  elRegForm.classList.add("hidden");
+  elLoginErr.textContent = "";
+};
 
-// === Инициализация ===
-async function init() {
-  elMyUsernameBadge.textContent = myUsername;
+elTabReg.onclick = () => {
+  elTabReg.classList.add("active");
+  elTabLogin.classList.remove("active");
+  elRegForm.classList.remove("hidden");
+  elLoginForm.classList.add("hidden");
+  elRegErr.textContent = "";
+};
+
+elLoginForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const handle = sanitizeHandle(elLoginUser.value);
+  const password = elLoginPass.value;
+  if (!handle || !password) {
+    elLoginErr.textContent = "Введите юзернейм и пароль";
+    return;
+  }
+  $("login-submit-btn").disabled = true;
+  elLoginErr.textContent = "";
+  try {
+    const res = await fetch(`${serverUrl}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: `@${handle}`, password }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      elLoginErr.textContent = data.error || "Ошибка входа";
+      return;
+    }
+    elLoginPass.value = "";
+    enterMessenger(data.username);
+  } catch {
+    elLoginErr.textContent = "Нет связи с сервером (проверьте ⚙️)";
+  } finally {
+    $("login-submit-btn").disabled = false;
+  }
+});
+
+elRegForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const handle = sanitizeHandle(elRegUser.value);
+  const password = elRegPass.value;
+  if (!handle) {
+    elRegErr.textContent = "Введите юзернейм после @";
+    return;
+  }
+  if (password.length < 8) {
+    elRegErr.textContent = "Пароль должен быть минимум 8 символов";
+    return;
+  }
+  $("reg-submit-btn").disabled = true;
+  elRegErr.textContent = "";
+  try {
+    const res = await fetch(`${serverUrl}/api/auth/register`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: `@${handle}`, password }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      elRegErr.textContent = data.error || "Ошибка регистрации";
+      return;
+    }
+    elRegPass.value = "";
+    enterMessenger(data.username);
+  } catch {
+    elRegErr.textContent = "Нет связи с сервером (проверьте ⚙️)";
+  } finally {
+    $("reg-submit-btn").disabled = false;
+  }
+});
+
+async function enterMessenger(username) {
+  myUsername = username;
+  LocalPrefs.setUser(myUsername);
+  chats = LocalPrefs.getChats(myUsername);
+  activeChat = null;
+  activeKeys = null;
+  lastLoadedId = 0;
+
+  elMyBadge.textContent = myUsername;
+  elAuthScreen.classList.add("hidden");
+  elApp.classList.remove("hidden", "chat-open");
+  elActiveChat.classList.add("hidden");
+  elEmptyState.classList.remove("hidden");
+
   renderChatList();
-
-  await registerUserOnServer(myUsername);
   await syncChatsFromServer();
 
-  setInterval(async () => {
+  if (pollTimer) clearInterval(pollTimer);
+  pollTimer = setInterval(async () => {
+    if (!myUsername) return;
     await syncChatsFromServer();
-    if (activeChat && activeKeys && !isSending) {
-      await fetchNewMessages();
-    }
+    if (activeChat && activeKeys && !isSending) await fetchNewMessages();
   }, 2500);
 }
 
-async function registerUserOnServer(username) {
-  try {
-    await fetch(`${serverUrl}/api/users/register`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ username }),
-    });
-    return true;
-  } catch (e) {
-    return false;
-  }
-}
+elLogoutBtn.onclick = () => {
+  if (pollTimer) clearInterval(pollTimer);
+  myUsername = "";
+  activeChat = null;
+  activeKeys = null;
+  chats = [];
+  LocalPrefs.setUser("");
+  elSettingsModal.classList.add("hidden");
+  elApp.classList.add("hidden");
+  elAuthScreen.classList.remove("hidden");
+};
 
+// === Чаты и сообщения ===
 async function syncChatsFromServer() {
+  if (!myUsername) return;
   try {
     const res = await fetch(`${serverUrl}/api/chats?username=${encodeURIComponent(myUsername)}`);
     if (!res.ok) return;
     const data = await res.json();
     if (Array.isArray(data.chats)) {
       chats = data.chats;
-      LocalPrefs.saveChats(chats);
+      LocalPrefs.saveChats(myUsername, chats);
       renderChatList();
     }
-  } catch (e) {
-    // Используем локальный кэш списка чатов
-  }
+  } catch {}
 }
 
 function renderChatList() {
   elChatList.innerHTML = "";
-  if (chats.length === 0) {
+  if (!chats.length) {
     elChatList.innerHTML = `<div class="empty-list-hint">Пока нет чатов</div>`;
     return;
   }
-
   chats.forEach((chat) => {
-    const isSelected = activeChat && activeChat.room_id === chat.room_id;
-    const avatarLetters = sanitizeHandle(chat.peer).slice(0, 2) || "@";
-
+    const active = activeChat && activeChat.room_id === chat.room_id;
+    const letters = sanitizeHandle(chat.peer).slice(0, 2) || "@";
     const item = document.createElement("div");
-    item.className = `chat-item ${isSelected ? "active" : ""}`;
+    item.className = `chat-item ${active ? "active" : ""}`;
     item.innerHTML = `
-      <div class="m3-avatar">${escapeHtml(avatarLetters)}</div>
+      <div class="m3-avatar">${esc(letters)}</div>
       <div class="chat-item-info">
-        <div class="chat-item-name">${escapeHtml(chat.peer)}</div>
-        <div class="chat-item-sub">Нажмите, чтобы открыть чат</div>
-      </div>
-    `;
+        <div class="chat-item-name">${esc(chat.peer)}</div>
+        <div class="chat-item-sub">Нажмите, чтобы открыть</div>
+      </div>`;
     item.onclick = () => openChat(chat);
     elChatList.appendChild(item);
   });
@@ -398,16 +384,13 @@ async function openChat(chat) {
   clearAttachment();
   elMessages.innerHTML = "";
 
-  // Переключаем мобильный экран на полноэкранный вид чата
   elApp.classList.add("chat-open");
   elEmptyState.classList.add("hidden");
   elActiveChat.classList.remove("hidden");
 
-  const avatarLetters = sanitizeHandle(chat.peer).slice(0, 2) || "@";
-  elRoomAvatar.textContent = avatarLetters;
+  elRoomAvatar.textContent = sanitizeHandle(chat.peer).slice(0, 2) || "@";
   elRoomTitle.textContent = chat.peer;
-  elRoomSubtitle.textContent = "Загрузка сообщений...";
-
+  elRoomSub.textContent = "Загрузка...";
   renderChatList();
 
   await new Promise((r) => setTimeout(r, 15));
@@ -415,8 +398,7 @@ async function openChat(chat) {
   await fetchNewMessages(true);
 }
 
-// Кнопка возврата к списку чатов на телефоне
-document.getElementById("back-btn").onclick = () => {
+$("back-btn").onclick = () => {
   elApp.classList.remove("chat-open");
   activeChat = null;
   activeKeys = null;
@@ -428,478 +410,309 @@ document.getElementById("back-btn").onclick = () => {
 
 async function fetchNewMessages(forceScroll = false) {
   if (!activeChat || !activeKeys) return;
-
-  const wasNearBottom =
-    elMessages.scrollHeight - elMessages.scrollTop - elMessages.clientHeight < 120;
-
+  const nearBottom = elMessages.scrollHeight - elMessages.scrollTop - elMessages.clientHeight < 120;
   try {
-    let keepFetching = true;
-    while (keepFetching) {
-      const url = `${serverUrl}/api/messages?room_id=${encodeURIComponent(activeChat.room_id)}&after_id=${lastLoadedId}`;
-      const res = await fetch(url);
+    let more = true;
+    while (more) {
+      const res = await fetch(`${serverUrl}/api/messages?room_id=${encodeURIComponent(activeChat.room_id)}&after_id=${lastLoadedId}`);
       if (!res.ok) throw new Error();
-
       const data = await res.json();
-      elRoomSubtitle.textContent = "В сети • E2EE";
-
+      elRoomSub.textContent = "В сети • E2EE";
       const list = data.messages || [];
-      if (list.length > 0) {
-        for (const row of list) {
-          if (row.id <= lastLoadedId) continue;
-          lastLoadedId = row.id;
-
-          try {
-            const decrypted = CryptoEngine.decryptObject(row.payload, activeKeys);
-            appendMessageBubble(decrypted);
-          } catch (err) {
-            appendErrorBubble("Не удалось расшифровать сообщение");
-          }
+      for (const row of list) {
+        if (row.id <= lastLoadedId) continue;
+        lastLoadedId = row.id;
+        try {
+          appendBubble(CryptoEngine.decryptObject(row.payload, activeKeys));
+        } catch {
+          const errDiv = document.createElement("div");
+          errDiv.className = "message error-msg";
+          errDiv.textContent = "Ошибка расшифровки";
+          elMessages.appendChild(errDiv);
         }
       }
-
-      keepFetching = list.length === 50;
+      more = list.length === 50;
     }
-
-    if (forceScroll || wasNearBottom) {
-      elMessages.scrollTop = elMessages.scrollHeight;
-    }
-  } catch (e) {
-    elRoomSubtitle.textContent = "Нет связи с сервером";
+    if (forceScroll || nearBottom) elMessages.scrollTop = elMessages.scrollHeight;
+  } catch {
+    elRoomSub.textContent = "Нет связи с сервером";
   }
 }
 
-function appendMessageBubble(msg) {
-  const isMe = msg.sender === myUsername;
+function appendBubble(msg) {
   const div = document.createElement("div");
-  div.className = `message ${isMe ? "out" : "in"}`;
-
+  div.className = `message ${msg.sender === myUsername ? "out" : "in"}`;
   if (msg.attachment) {
     if (msg.attachment.kind === "image") {
       const img = document.createElement("img");
       img.className = "msg-photo";
       img.src = msg.attachment.dataUrl;
-      img.alt = msg.attachment.name || "Фото";
-      img.onclick = () => openLightbox(msg.attachment);
+      img.onclick = () => {
+        elLightboxImg.src = msg.attachment.dataUrl;
+        elLightboxCap.textContent = `${msg.attachment.name} (${fmtBytes(msg.attachment.size)})`;
+        elLightboxDl.onclick = () => downloadDataUrl(msg.attachment.dataUrl, msg.attachment.name);
+        elLightbox.classList.remove("hidden");
+      };
       div.appendChild(img);
-    } else if (msg.attachment.kind === "file") {
+    } else {
       const card = document.createElement("div");
       card.className = "msg-file-card";
-      card.title = "Нажмите, чтобы скачать файл";
-      card.innerHTML = `
-        <div class="file-icon">FILE</div>
-        <div class="file-info">
-          <div class="file-name">${escapeHtml(msg.attachment.name)}</div>
-          <div class="file-meta">${formatBytes(msg.attachment.size)}</div>
-        </div>
-      `;
+      card.innerHTML = `<div class="file-icon">FILE</div><div class="file-info"><div class="file-name">${esc(msg.attachment.name)}</div><div class="file-meta">${fmtBytes(msg.attachment.size)}</div></div>`;
       card.onclick = () => downloadDataUrl(msg.attachment.dataUrl, msg.attachment.name);
       div.appendChild(card);
     }
   }
-
   if (msg.text) {
-    const textDiv = document.createElement("div");
-    textDiv.textContent = msg.text;
-    div.appendChild(textDiv);
+    const t = document.createElement("div");
+    t.textContent = msg.text;
+    div.appendChild(t);
   }
-
   const meta = document.createElement("div");
   meta.className = "msg-meta";
   meta.textContent = msg.time;
   div.appendChild(meta);
-
   elMessages.appendChild(div);
 }
 
-function appendErrorBubble(text) {
-  const div = document.createElement("div");
-  div.className = "message error-msg";
-  div.textContent = text;
-  elMessages.appendChild(div);
-}
-
-// === Обработка фото (автосжатие до 12 МП) и файлов (до 10 МБ, без видео) ===
-document.getElementById("attach-btn").onclick = () => {
-  elFileInput.value = "";
-  elFileInput.click();
-};
-
-elFileInput.addEventListener("change", async (e) => {
-  const file = e.target.files[0];
-  if (!file) return;
-  await processSelectedFile(file);
-});
-
-elMessageInput.addEventListener("paste", async (e) => {
+// === Файлы и фото ===
+$("attach-btn").onclick = () => { elFileInput.value = ""; elFileInput.click(); };
+elFileInput.addEventListener("change", (e) => e.target.files[0] && processFile(e.target.files[0]));
+elMsgInput.addEventListener("paste", (e) => {
   const items = e.clipboardData && e.clipboardData.items;
   if (!items) return;
-  for (const item of items) {
-    if (item.kind === "file") {
-      const file = item.getAsFile();
-      if (file) {
-        e.preventDefault();
-        await processSelectedFile(file);
-        return;
-      }
+  for (const it of items) {
+    if (it.kind === "file") {
+      const f = it.getAsFile();
+      if (f) { e.preventDefault(); processFile(f); break; }
     }
   }
 });
 
-async function processSelectedFile(file) {
-  const lowerName = file.name.toLowerCase();
-
-  const isVideo =
-    file.type.startsWith("video/") ||
-    VIDEO_EXTENSIONS.some((ext) => lowerName.endsWith(ext));
-
-  if (isVideo) {
+async function processFile(file) {
+  const low = file.name.toLowerCase();
+  if (file.type.startsWith("video/") || VIDEO_EXT.some((ext) => low.endsWith(ext))) {
     alert("Отправка видео не поддерживается.");
     return;
   }
-
-  const isCompressibleImage =
-    file.type.startsWith("image/") && file.type !== "image/gif" && file.type !== "image/svg+xml";
-
-  if (isCompressibleImage) {
+  if (file.type.startsWith("image/") && file.type !== "image/gif" && file.type !== "image/svg+xml") {
     try {
-      const compressed = await compressImageTo12MP(file);
-      if (compressed.size > MAX_FILE_BYTES) {
-        alert("Размер изображения превышает 10 МБ.");
-        return;
-      }
-      pendingAttachment = compressed;
-      showAttachmentPreview();
-    } catch (err) {
-      alert("Не удалось обработать изображение.");
+      const imgObj = await compressPhoto(file);
+      if (imgObj.size > MAX_FILE_BYTES) return alert("Изображение больше 10 МБ.");
+      pendingAttachment = imgObj;
+      showPreview();
+    } catch {
+      alert("Не удалось обработать фото.");
     }
     return;
   }
-
-  if (file.size > MAX_FILE_BYTES) {
-    alert(`Файл слишком большой (${formatBytes(file.size)}). Максимум — 10 МБ.`);
-    return;
-  }
-
-  const dataUrl = await readFileAsDataUrl(file);
-  pendingAttachment = {
-    kind: "file",
-    name: file.name,
-    size: file.size,
-    dataUrl,
-  };
-  showAttachmentPreview();
+  if (file.size > MAX_FILE_BYTES) return alert(`Файл больше 10 МБ (${fmtBytes(file.size)}).`);
+  const dataUrl = await new Promise((res, rej) => {
+    const r = new FileReader();
+    r.onload = () => res(r.result);
+    r.onerror = rej;
+    r.readAsDataURL(file);
+  });
+  pendingAttachment = { kind: "file", name: file.name, size: file.size, dataUrl };
+  showPreview();
 }
 
-function compressImageTo12MP(file) {
+function compressPhoto(file) {
   return new Promise((resolve, reject) => {
-    const objectUrl = URL.createObjectURL(file);
+    const url = URL.createObjectURL(file);
     const img = new Image();
-
     img.onload = () => {
-      URL.revokeObjectURL(objectUrl);
-
-      let width = img.naturalWidth;
-      let height = img.naturalHeight;
-      const totalPixels = width * height;
-      let wasResized = false;
-
-      if (totalPixels > MAX_PHOTO_PIXELS) {
-        const scale = Math.sqrt(MAX_PHOTO_PIXELS / totalPixels);
-        width = Math.floor(width * scale);
-        height = Math.floor(height * scale);
-        wasResized = true;
+      URL.revokeObjectURL(url);
+      let w = img.naturalWidth, h = img.naturalHeight, resized = false;
+      if (w * h > MAX_PHOTO_PIXELS) {
+        const s = Math.sqrt(MAX_PHOTO_PIXELS / (w * h));
+        w = Math.floor(w * s);
+        h = Math.floor(h * s);
+        resized = true;
       }
-
-      const canvas = document.createElement("canvas");
-      canvas.width = width;
-      canvas.height = height;
-      const ctx = canvas.getContext("2d");
-      ctx.drawImage(img, 0, 0, width, height);
-
-      let quality = 0.85;
-      let dataUrl = canvas.toDataURL("image/jpeg", quality);
-      let byteSize = estimateDataUrlBytes(dataUrl);
-
-      if (byteSize > MAX_FILE_BYTES) {
-        quality = 0.7;
-        dataUrl = canvas.toDataURL("image/jpeg", quality);
-        byteSize = estimateDataUrlBytes(dataUrl);
+      const c = document.createElement("canvas");
+      c.width = w; c.height = h;
+      c.getContext("2d").drawImage(img, 0, 0, w, h);
+      let dataUrl = c.toDataURL("image/jpeg", 0.85);
+      let size = Math.ceil(((dataUrl.length - dataUrl.indexOf(",") - 1) * 3) / 4);
+      if (size > MAX_FILE_BYTES) {
+        dataUrl = c.toDataURL("image/jpeg", 0.7);
+        size = Math.ceil(((dataUrl.length - dataUrl.indexOf(",") - 1) * 3) / 4);
       }
-
-      const mp = ((width * height) / 1_000_000).toFixed(1);
-      const cleanName = file.name.replace(/\.[^.]+$/, "") + ".jpg";
-
       resolve({
         kind: "image",
-        name: cleanName,
-        size: byteSize,
-        width,
-        height,
-        mp,
-        wasResized,
+        name: file.name.replace(/\.[^.]+$/, "") + ".jpg",
+        size,
+        meta: `${w}×${h}${resized ? " (сжато до 12 МП)" : ""} • ${fmtBytes(size)}`,
         dataUrl,
       });
     };
-
-    img.onerror = () => {
-      URL.revokeObjectURL(objectUrl);
-      reject(new Error("Ошибка чтения фото"));
-    };
-
-    img.src = objectUrl;
+    img.onerror = () => { URL.revokeObjectURL(url); reject(); };
+    img.src = url;
   });
 }
 
-function readFileAsDataUrl(file) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result);
-    reader.onerror = reject;
-    reader.readAsDataURL(file);
-  });
-}
-
-function estimateDataUrlBytes(dataUrl) {
-  const commaIdx = dataUrl.indexOf(",");
-  if (commaIdx === -1) return dataUrl.length;
-  return Math.ceil(((dataUrl.length - commaIdx - 1) * 3) / 4);
-}
-
-function showAttachmentPreview() {
+function showPreview() {
   if (!pendingAttachment) return;
-  elAttachmentPreview.classList.remove("hidden");
-
-  if (pendingAttachment.kind === "image") {
-    const resizeNote = pendingAttachment.wasResized ? "сжато до 12 МП" : `${pendingAttachment.mp} МП`;
-    elAttachmentPreviewContent.innerHTML = `
-      <img class="preview-thumb" src="${pendingAttachment.dataUrl}" alt="Превью" />
-      <div>
-        <div class="preview-text">${escapeHtml(pendingAttachment.name)}</div>
-        <div class="preview-sub">${pendingAttachment.width}×${pendingAttachment.height} (${resizeNote}) • ${formatBytes(pendingAttachment.size)}</div>
-      </div>
-    `;
-  } else {
-    elAttachmentPreviewContent.innerHTML = `
-      <div class="file-icon">FILE</div>
-      <div>
-        <div class="preview-text">${escapeHtml(pendingAttachment.name)}</div>
-        <div class="preview-sub">${formatBytes(pendingAttachment.size)}</div>
-      </div>
-    `;
-  }
+  elAttachPrev.classList.remove("hidden");
+  elAttachContent.innerHTML = pendingAttachment.kind === "image"
+    ? `<img class="preview-thumb" src="${pendingAttachment.dataUrl}" /><div><div class="preview-text">${esc(pendingAttachment.name)}</div><div class="preview-sub">${pendingAttachment.meta}</div></div>`
+    : `<div class="file-icon">FILE</div><div><div class="preview-text">${esc(pendingAttachment.name)}</div><div class="preview-sub">${fmtBytes(pendingAttachment.size)}</div></div>`;
 }
 
 function clearAttachment() {
   pendingAttachment = null;
-  elAttachmentPreview.classList.add("hidden");
-  elAttachmentPreviewContent.innerHTML = "";
+  elAttachPrev.classList.add("hidden");
+  elAttachContent.innerHTML = "";
 }
 
-document.getElementById("remove-attachment-btn").onclick = clearAttachment;
+$("remove-attachment-btn").onclick = clearAttachment;
 
-// === Отправка сообщения ===
-elMessageForm.addEventListener("submit", async (e) => {
+elMsgForm.addEventListener("submit", async (e) => {
   e.preventDefault();
   if (isSending || !activeChat || !activeKeys) return;
-
-  const text = elMessageInput.value.trim();
+  const text = elMsgInput.value.trim();
   if (!text && !pendingAttachment) return;
-
   isSending = true;
   elSendBtn.disabled = true;
-
-  const msgObj = {
-    sender: myUsername,
-    text,
-    time: getCurrentTime(),
-    attachment: pendingAttachment
-      ? {
-          kind: pendingAttachment.kind,
-          name: pendingAttachment.name,
-          size: pendingAttachment.size,
-          dataUrl: pendingAttachment.dataUrl,
-        }
-      : null,
-  };
-
   try {
-    const encryptedPayload = CryptoEngine.encryptObject(msgObj, activeKeys);
+    const payload = CryptoEngine.encryptObject({
+      sender: myUsername,
+      text,
+      time: new Date().toTimeString().slice(0, 5),
+      attachment: pendingAttachment ? {
+        kind: pendingAttachment.kind,
+        name: pendingAttachment.name,
+        size: pendingAttachment.size,
+        dataUrl: pendingAttachment.dataUrl,
+      } : null,
+    }, activeKeys);
     const res = await fetch(`${serverUrl}/api/messages`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        room_id: activeChat.room_id,
-        payload: encryptedPayload,
-        created_at: Date.now(),
-      }),
+      body: JSON.stringify({ room_id: activeChat.room_id, payload, created_at: Date.now() }),
     });
-
     if (!res.ok) throw new Error();
-
-    elMessageInput.value = "";
+    elMsgInput.value = "";
     clearAttachment();
     await fetchNewMessages(true);
-  } catch (err) {
-    alert("Не удалось отправить сообщение. Проверьте подключение к серверу в настройках.");
+  } catch {
+    alert("Не удалось отправить сообщение.");
   } finally {
     isSending = false;
     elSendBtn.disabled = false;
   }
 });
 
-// === Настройки ===
-document.getElementById("settings-btn").onclick = async () => {
-  elSettingsUsernameInput.value = sanitizeHandle(myUsername);
-  elSettingsServerInput.value = serverUrl;
-  elSettingsStatusDot.classList.remove("online");
-  elSettingsStatusText.textContent = "Проверка соединения...";
+// === Настройки и новый чат ===
+async function openSettings() {
+  if (myUsername) {
+    elSettingsAccRow.classList.remove("hidden");
+    elSettingsCurUser.textContent = myUsername;
+    elLogoutBtn.classList.remove("hidden");
+  } else {
+    elSettingsAccRow.classList.add("hidden");
+    elLogoutBtn.classList.add("hidden");
+  }
+  elSettingsServer.value = serverUrl;
+  elSettingsDot.classList.remove("online");
+  elSettingsText.textContent = "Проверка соединения...";
   elSettingsModal.classList.remove("hidden");
+  await pingServer(serverUrl);
+}
 
-  await checkServerInSettings(serverUrl);
-};
+$("settings-btn").onclick = openSettings;
+$("auth-settings-btn").onclick = openSettings;
 
-async function checkServerInSettings(urlToCheck) {
+async function pingServer(url) {
   try {
-    const res = await fetch(`${urlToCheck}/api/ping`);
+    const res = await fetch(`${url}/api/ping`);
     if (!res.ok) throw new Error();
-    elSettingsStatusDot.classList.add("online");
-    elSettingsStatusText.textContent = "Сервер подключён";
+    elSettingsDot.classList.add("online");
+    elSettingsText.textContent = "Сервер подключён";
     return true;
-  } catch (e) {
-    elSettingsStatusDot.classList.remove("online");
-    elSettingsStatusText.textContent = "Сервер недоступен";
+  } catch {
+    elSettingsDot.classList.remove("online");
+    elSettingsText.textContent = "Сервер недоступен";
     return false;
   }
 }
 
-document.getElementById("save-settings-btn").onclick = async () => {
-  const cleanHandle = sanitizeHandle(elSettingsUsernameInput.value);
-  if (!cleanHandle) {
-    alert("Введите корректный юзернейм после символа @");
-    return;
-  }
-
-  let rawUrl = elSettingsServerInput.value.trim() || DEFAULT_SERVER_URL;
-  if (!rawUrl.startsWith("http://") && !rawUrl.startsWith("https://")) {
-    rawUrl = "http://" + rawUrl;
-  }
-
-  myUsername = LocalPrefs.setUsername(cleanHandle);
-  serverUrl = LocalPrefs.setServerUrl(rawUrl);
-  elMyUsernameBadge.textContent = myUsername;
-
-  const ok = await checkServerInSettings(serverUrl);
-  if (ok) {
-    await registerUserOnServer(myUsername);
-    await syncChatsFromServer();
-    setTimeout(() => elSettingsModal.classList.add("hidden"), 350);
+$("save-settings-btn").onclick = async () => {
+  let url = elSettingsServer.value.trim() || DEFAULT_SERVER_URL;
+  if (!/^https?:\/\//.test(url)) url = "http://" + url;
+  serverUrl = LocalPrefs.setServer(url);
+  if (await pingServer(serverUrl)) {
+    if (myUsername) await syncChatsFromServer();
+    setTimeout(() => elSettingsModal.classList.add("hidden"), 250);
   }
 };
 
-// === Создание нового чата по @username ===
-document.getElementById("new-chat-btn").onclick = () => {
-  elNewChatUsernameInput.value = "";
-  elNewChatError.textContent = "";
+$("new-chat-btn").onclick = () => {
+  elNewChatUser.value = "";
+  elNewChatErr.textContent = "";
   elNewChatModal.classList.remove("hidden");
-  elNewChatUsernameInput.focus();
+  elNewChatUser.focus();
 };
 
-async function handleCreateChat() {
-  const peerHandle = sanitizeHandle(elNewChatUsernameInput.value);
+async function createChat() {
+  const peerHandle = sanitizeHandle(elNewChatUser.value);
   if (!peerHandle) {
-    elNewChatError.textContent = "Введите юзернейм после @";
+    elNewChatErr.textContent = "Введите юзернейм после @";
     return;
   }
-
-  const peerUsername = `@${peerHandle}`;
-  elNewChatError.textContent = "Поиск пользователя...";
-
+  elNewChatErr.textContent = "Поиск...";
   try {
-    await registerUserOnServer(myUsername);
-
     const res = await fetch(`${serverUrl}/api/chats`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        me: myUsername,
-        peer: peerUsername,
-      }),
+      body: JSON.stringify({ me: myUsername, peer: `@${peerHandle}` }),
     });
-
     const data = await res.json();
     if (!res.ok) {
-      elNewChatError.textContent = data.error || `Пользователь ${peerUsername} не найден`;
+      elNewChatErr.textContent = data.error || "Пользователь не найден";
       return;
     }
-
     elNewChatModal.classList.add("hidden");
     await syncChatsFromServer();
     openChat(data.chat);
-  } catch (e) {
-    elNewChatError.textContent = "Нет связи с сервером. Проверьте настройки.";
+  } catch {
+    elNewChatErr.textContent = "Нет связи с сервером";
   }
 }
 
-document.getElementById("create-chat-confirm-btn").onclick = handleCreateChat;
-elNewChatUsernameInput.addEventListener("keydown", (e) => {
-  if (e.key === "Enter") {
-    e.preventDefault();
-    handleCreateChat();
-  }
-});
+$("create-chat-confirm-btn").onclick = createChat;
+elNewChatUser.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); createChat(); } });
 
-// === Очистка чата и лайтбокс ===
-document.getElementById("clear-chat-btn").onclick = async () => {
-  if (!activeChat) return;
-  if (!confirm(`Удалить всю переписку с ${activeChat.peer}?`)) return;
-
-  await fetch(`${serverUrl}/api/messages?room_id=${encodeURIComponent(activeChat.room_id)}`, {
-    method: "DELETE",
-  });
+$("clear-chat-btn").onclick = async () => {
+  if (!activeChat || !confirm(`Удалить переписку с ${activeChat.peer}?`)) return;
+  await fetch(`${serverUrl}/api/messages?room_id=${encodeURIComponent(activeChat.room_id)}`, { method: "DELETE" });
   lastLoadedId = 0;
   elMessages.innerHTML = "";
 };
 
-function openLightbox(attachment) {
-  elLightboxImg.src = attachment.dataUrl;
-  elLightboxCaption.textContent = `${attachment.name} (${formatBytes(attachment.size)})`;
-  elLightboxDownloadBtn.onclick = () => downloadDataUrl(attachment.dataUrl, attachment.name);
-  elLightboxModal.classList.remove("hidden");
-}
-
-function downloadDataUrl(dataUrl, filename) {
-  const link = document.createElement("a");
-  link.href = dataUrl;
-  link.download = filename || "file";
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-}
-
-document.querySelectorAll(".close-modal").forEach((btn) => {
-  btn.onclick = () => {
+document.querySelectorAll(".close-modal").forEach((b) => {
+  b.onclick = () => {
     elSettingsModal.classList.add("hidden");
     elNewChatModal.classList.add("hidden");
-    elLightboxModal.classList.add("hidden");
+    elLightbox.classList.add("hidden");
   };
 });
 
-function formatBytes(bytes) {
-  if (!bytes || bytes < 1024) return `${bytes || 0} Б`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} КБ`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} МБ`;
+function downloadDataUrl(url, name) {
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name || "file";
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
 }
 
-function getCurrentTime() {
-  return new Date().toTimeString().slice(0, 5);
-}
+const fmtBytes = (b) => !b || b < 1024 ? `${b || 0} Б` : b < 1048576 ? `${(b / 1024).toFixed(1)} КБ` : `${(b / 1048576).toFixed(2)} МБ`;
+const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
-function escapeHtml(str) {
-  return String(str)
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
+if (myUsername) {
+  enterMessenger(myUsername);
+} else {
+  elAuthScreen.classList.remove("hidden");
+  elApp.classList.add("hidden");
 }
-
-init();
