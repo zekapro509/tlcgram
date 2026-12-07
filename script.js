@@ -5,7 +5,8 @@ document.addEventListener("DOMContentLoaded", function () {
   var VIDEO_EXT = [".mp4", ".mov", ".avi", ".mkv", ".webm", ".wmv", ".flv", ".3gp", ".m4v"];
   var SPECIAL_BADGES = {
     "@zekapro509": "@zekapro509 является жопой команды разработчиков tlcgram.",
-    "@tlczekapro509": "@tlczekapro509 является тестовым аккаунтом разработчиков tlcgram."
+    "@tlczekapro509": "@tlczekapro509 является тестовым аккаунтом разработчиков tlcgram.",
+    "@channeltlcnews": "@channeltlcnews является официальным источником tlcgram."
   };
 
   var ICONS = {
@@ -143,7 +144,8 @@ document.addEventListener("DOMContentLoaded", function () {
     var wrap = document.createElement("span"); wrap.className = "handle-wrap";
     var txt = document.createElement("span"); txt.className = "handle-text"; txt.textContent = title || username;
     wrap.appendChild(txt);
-    if (SPECIAL_BADGES[username]) {
+    var normalizedKey = String(username || "").toLowerCase();
+    if (SPECIAL_BADGES[normalizedKey]) {
       var btn = document.createElement("button");
       btn.type = "button";
       btn.className = "verified-badge";
@@ -152,7 +154,7 @@ document.addEventListener("DOMContentLoaded", function () {
         e.preventDefault();
         e.stopPropagation();
         $("badge-modal-user").textContent = username;
-        $("badge-modal-text").textContent = SPECIAL_BADGES[username];
+        $("badge-modal-text").textContent = SPECIAL_BADGES[normalizedKey];
         openModal($("modal-badge"));
       };
       wrap.appendChild(btn);
