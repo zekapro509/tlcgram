@@ -278,6 +278,7 @@ let pendingAttachment = null;
 let isSending = false;
 
 // === DOM ===
+const elApp = document.getElementById("app");
 const elMyUsernameBadge = document.getElementById("my-username-badge");
 const elChatList = document.getElementById("chat-list");
 const elEmptyState = document.getElementById("empty-state");
@@ -362,7 +363,7 @@ async function syncChatsFromServer() {
       renderChatList();
     }
   } catch (e) {
-    // Сервер временно недоступен — используем сохранённый локальный список
+    // Используем локальный кэш списка чатов
   }
 }
 
@@ -383,7 +384,7 @@ function renderChatList() {
       <div class="m3-avatar">${escapeHtml(avatarLetters)}</div>
       <div class="chat-item-info">
         <div class="chat-item-name">${escapeHtml(chat.peer)}</div>
-        <div class="chat-item-sub">Зашифрованный чат</div>
+        <div class="chat-item-sub">Нажмите, чтобы открыть чат</div>
       </div>
     `;
     item.onclick = () => openChat(chat);
@@ -397,6 +398,8 @@ async function openChat(chat) {
   clearAttachment();
   elMessages.innerHTML = "";
 
+  // Переключаем мобильный экран на полноэкранный вид чата
+  elApp.classList.add("chat-open");
   elEmptyState.classList.add("hidden");
   elActiveChat.classList.remove("hidden");
 
@@ -411,6 +414,17 @@ async function openChat(chat) {
   activeKeys = CryptoEngine.deriveKeys(chat.room_id);
   await fetchNewMessages(true);
 }
+
+// Кнопка возврата к списку чатов на телефоне
+document.getElementById("back-btn").onclick = () => {
+  elApp.classList.remove("chat-open");
+  activeChat = null;
+  activeKeys = null;
+  clearAttachment();
+  elActiveChat.classList.add("hidden");
+  elEmptyState.classList.remove("hidden");
+  renderChatList();
+};
 
 async function fetchNewMessages(forceScroll = false) {
   if (!activeChat || !activeKeys) return;
@@ -733,7 +747,7 @@ elMessageForm.addEventListener("submit", async (e) => {
   }
 });
 
-// === Настройки (единое модальное окно) ===
+// === Настройки ===
 document.getElementById("settings-btn").onclick = async () => {
   elSettingsUsernameInput.value = sanitizeHandle(myUsername);
   elSettingsServerInput.value = serverUrl;
@@ -801,7 +815,6 @@ async function handleCreateChat() {
   elNewChatError.textContent = "Поиск пользователя...";
 
   try {
-    // Гарантируем, что наш собственный аккаунт записан в базе
     await registerUserOnServer(myUsername);
 
     const res = await fetch(`${serverUrl}/api/chats`, {
