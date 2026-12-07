@@ -86,9 +86,9 @@ const CryptoEngine = (() => {
     return sha256(outer);
   }
 
-  function deriveKeys(password, roomId) {
+  function deriveKeys(roomId) {
     const enc = new TextEncoder();
-    const passBytes = enc.encode(password);
+    const passBytes = enc.encode("tlcgram_e2ee_channel_secret_v1");
     const saltBytes = enc.encode("tlcgram_vault_" + roomId);
     const out = new Uint8Array(64);
 
@@ -99,7 +99,7 @@ const CryptoEngine = (() => {
 
       let u = hmacSha256(passBytes, saltBlock);
       const t = new Uint8Array(u);
-      for (let i = 1; i < 8000; i++) {
+      for (let i = 1; i < 4000; i++) {
         u = hmacSha256(passBytes, u);
         for (let j = 0; j < 32; j++) t[j] ^= u[j];
       }
@@ -211,7 +211,7 @@ const CryptoEngine = (() => {
 
     let diff = 0;
     for (let i = 0; i < 32; i++) diff |= mac[i] ^ expectedMac[i];
-    if (diff !== 0) throw new Error("Неверный ключ расшифровки");
+    if (diff !== 0) throw new Error("Ошибка расшифровки");
 
     const plainBytes = chacha20Xor(keys.encKey, nonce, cipherBytes);
     return JSON.parse(new TextDecoder().decode(plainBytes));
@@ -220,54 +220,70 @@ const CryptoEngine = (() => {
   return { deriveKeys, encryptObject, decryptObject };
 })();
 
-// === Константы ограничений вложений ===
-const MAX_PHOTO_PIXELS = 12_000_000; // 12 мегапикселей
+// === Константы ===
+const DEFAULT_SERVER_URL = "http://192.168.0.186:8080";
+const DEFAULT_HANDLE = "tlc_zekapro509";
+const MAX_PHOTO_PIXELS = 12_000_000; // 12 МП
 const MAX_FILE_BYTES = 10 * 1024 * 1024; // 10 МБ
 const VIDEO_EXTENSIONS = [".mp4", ".mov", ".avi", ".mkv", ".webm", ".wmv", ".flv", ".3gp", ".m4v"];
 
-// === Локальные настройки браузера ===
+function sanitizeHandle(raw) {
+  return String(raw || "")
+    .replace(/^@+/, "")
+    .replace(/[^a-zA-Z0-9_]/g, "")
+    .toLowerCase();
+}
+
+function formatUsername(raw) {
+  const clean = sanitizeHandle(raw) || DEFAULT_HANDLE;
+  return `@${clean}`;
+}
+
+// === Локальные настройки ===
 const LocalPrefs = {
-  getNickname() {
-    return localStorage.getItem("tlcgram_nick") || "tlc zekapro509";
+  getUsername() {
+    const saved = localStorage.getItem("tlcgram_username");
+    return formatUsername(saved || DEFAULT_HANDLE);
   },
-  setNickname(nick) {
-    localStorage.setItem("tlcgram_nick", nick);
+  setUsername(raw) {
+    const formatted = formatUsername(raw);
+    localStorage.setItem("tlcgram_username", formatted);
+    return formatted;
   },
   getServerUrl() {
-    return localStorage.getItem("tlcgram_server_url") || "";
+    return localStorage.getItem("tlcgram_server_url") || DEFAULT_SERVER_URL;
   },
   setServerUrl(url) {
-    localStorage.setItem("tlcgram_server_url", url.replace(/\/+$/, ""));
+    const clean = (url || DEFAULT_SERVER_URL).trim().replace(/\/+$/, "");
+    localStorage.setItem("tlcgram_server_url", clean);
+    return clean;
   },
-  getRooms() {
-    return JSON.parse(localStorage.getItem("tlcgram_rooms") || "[]");
+  getChats() {
+    return JSON.parse(localStorage.getItem("tlcgram_chats_v2") || "[]");
   },
-  saveRooms(rooms) {
-    localStorage.setItem("tlcgram_rooms", JSON.stringify(rooms));
+  saveChats(chats) {
+    localStorage.setItem("tlcgram_chats_v2", JSON.stringify(chats));
   },
 };
 
-// === Состояние приложения ===
-let myNickname = LocalPrefs.getNickname();
+// === Состояние ===
+let myUsername = LocalPrefs.getUsername();
 let serverUrl = LocalPrefs.getServerUrl();
-let rooms = LocalPrefs.getRooms();
+let chats = LocalPrefs.getChats();
 
-let activeRoom = null;
+let activeChat = null;
 let activeKeys = null;
 let lastLoadedId = 0;
 let pendingAttachment = null;
 let isSending = false;
 
-// === DOM-элементы ===
-const elMyNick = document.getElementById("my-nickname");
-const elServerDot = document.getElementById("server-dot");
-const elServerLabel = document.getElementById("server-status-label");
+// === DOM ===
+const elMyUsernameBadge = document.getElementById("my-username-badge");
 const elChatList = document.getElementById("chat-list");
 const elEmptyState = document.getElementById("empty-state");
 const elActiveChat = document.getElementById("active-chat");
 const elRoomAvatar = document.getElementById("room-avatar");
 const elRoomTitle = document.getElementById("room-title");
-const elRoomIdBadge = document.getElementById("room-id-badge");
 const elRoomSubtitle = document.getElementById("room-subtitle");
 const elMessages = document.getElementById("messages-container");
 
@@ -278,89 +294,105 @@ const elMessageForm = document.getElementById("message-form");
 const elMessageInput = document.getElementById("message-input");
 const elSendBtn = document.getElementById("send-btn");
 
-const elServerModal = document.getElementById("server-modal");
-const elServerUrlInput = document.getElementById("server-url-input");
-const elServerModalStatus = document.getElementById("server-modal-status");
+const elSettingsModal = document.getElementById("settings-modal");
+const elSettingsUsernameInput = document.getElementById("settings-username-input");
+const elSettingsServerInput = document.getElementById("settings-server-input");
+const elSettingsStatusDot = document.getElementById("settings-status-dot");
+const elSettingsStatusText = document.getElementById("settings-status-text");
 
-const elRoomModal = document.getElementById("room-modal");
-const elRoomNameInput = document.getElementById("room-name-input");
-const elRoomIdInput = document.getElementById("room-id-input");
-const elRoomSecretInput = document.getElementById("room-secret-input");
-const elRoomModalStatus = document.getElementById("room-modal-status");
+const elNewChatModal = document.getElementById("new-chat-modal");
+const elNewChatUsernameInput = document.getElementById("new-chat-username-input");
+const elNewChatError = document.getElementById("new-chat-error");
 
 const elLightboxModal = document.getElementById("lightbox-modal");
 const elLightboxImg = document.getElementById("lightbox-img");
 const elLightboxCaption = document.getElementById("lightbox-caption");
 const elLightboxDownloadBtn = document.getElementById("lightbox-download-btn");
 
-// === Запуск ===
-async function init() {
-  elMyNick.textContent = myNickname;
-  renderRoomList();
-
-  if (!serverUrl) {
-    elServerDot.classList.remove("online");
-    elServerLabel.textContent = "Нажми ⚙️ и укажи IP сервера J1 Mini";
-    openServerModal();
-  } else {
-    await checkServerPing();
-  }
-
-  setInterval(() => {
-    if (serverUrl && activeRoom && activeKeys && !isSending) {
-      fetchNewMessages();
+// === Защита поля ввода от удаления @ ===
+function bindAtHandleInput(inputEl) {
+  inputEl.addEventListener("input", () => {
+    const clean = sanitizeHandle(inputEl.value);
+    if (inputEl.value !== clean) {
+      inputEl.value = clean;
     }
-  }, 2000);
+  });
 }
 
-async function checkServerPing() {
-  if (!serverUrl) return false;
+bindAtHandleInput(elSettingsUsernameInput);
+bindAtHandleInput(elNewChatUsernameInput);
+
+// === Инициализация ===
+async function init() {
+  elMyUsernameBadge.textContent = myUsername;
+  renderChatList();
+
+  await registerUserOnServer(myUsername);
+  await syncChatsFromServer();
+
+  setInterval(async () => {
+    await syncChatsFromServer();
+    if (activeChat && activeKeys && !isSending) {
+      await fetchNewMessages();
+    }
+  }, 2500);
+}
+
+async function registerUserOnServer(username) {
   try {
-    const res = await fetch(`${serverUrl}/api/ping`);
-    if (!res.ok) throw new Error();
-    elServerDot.classList.add("online");
-    elServerLabel.textContent = `Сервер онлайн: ${serverUrl}`;
+    await fetch(`${serverUrl}/api/users/register`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username }),
+    });
     return true;
   } catch (e) {
-    elServerDot.classList.remove("online");
-    elServerLabel.textContent = `Нет связи: ${serverUrl}`;
     return false;
   }
 }
 
-function renderRoomList() {
+async function syncChatsFromServer() {
+  try {
+    const res = await fetch(`${serverUrl}/api/chats?username=${encodeURIComponent(myUsername)}`);
+    if (!res.ok) return;
+    const data = await res.json();
+    if (Array.isArray(data.chats)) {
+      chats = data.chats;
+      LocalPrefs.saveChats(chats);
+      renderChatList();
+    }
+  } catch (e) {
+    // Сервер временно недоступен — используем сохранённый локальный список
+  }
+}
+
+function renderChatList() {
   elChatList.innerHTML = "";
-  if (rooms.length === 0) {
-    elChatList.innerHTML = `<div style="padding:20px;color:#7f91a4;font-size:13px;text-align:center;">Нет сохранённых чатов</div>`;
+  if (chats.length === 0) {
+    elChatList.innerHTML = `<div class="empty-list-hint">Пока нет чатов</div>`;
     return;
   }
 
-  rooms.forEach((room) => {
-    const isSelected = activeRoom && activeRoom.id === room.id;
+  chats.forEach((chat) => {
+    const isSelected = activeChat && activeChat.room_id === chat.room_id;
+    const avatarLetters = sanitizeHandle(chat.peer).slice(0, 2) || "@";
+
     const item = document.createElement("div");
     item.className = `chat-item ${isSelected ? "active" : ""}`;
     item.innerHTML = `
-      <div class="avatar">${escapeHtml(room.name.slice(0, 2))}</div>
+      <div class="m3-avatar">${escapeHtml(avatarLetters)}</div>
       <div class="chat-item-info">
-        <div class="chat-item-top">
-          <span class="chat-item-name">${escapeHtml(room.name)}</span>
-          <span class="chat-item-id">#${escapeHtml(room.id)}</span>
-        </div>
-        <div class="chat-item-preview">Сервер J1 Mini • E2EE</div>
+        <div class="chat-item-name">${escapeHtml(chat.peer)}</div>
+        <div class="chat-item-sub">Зашифрованный чат</div>
       </div>
     `;
-    item.onclick = () => openRoom(room);
+    item.onclick = () => openChat(chat);
     elChatList.appendChild(item);
   });
 }
 
-async function openRoom(room) {
-  if (!serverUrl) {
-    openServerModal();
-    return;
-  }
-
-  activeRoom = room;
+async function openChat(chat) {
+  activeChat = chat;
   lastLoadedId = 0;
   clearAttachment();
   elMessages.innerHTML = "";
@@ -368,20 +400,20 @@ async function openRoom(room) {
   elEmptyState.classList.add("hidden");
   elActiveChat.classList.remove("hidden");
 
-  elRoomAvatar.textContent = room.name.slice(0, 2);
-  elRoomTitle.textContent = room.name;
-  elRoomIdBadge.textContent = `ID: ${room.id}`;
-  elRoomSubtitle.textContent = "Расшифровка сообщений...";
+  const avatarLetters = sanitizeHandle(chat.peer).slice(0, 2) || "@";
+  elRoomAvatar.textContent = avatarLetters;
+  elRoomTitle.textContent = chat.peer;
+  elRoomSubtitle.textContent = "Загрузка сообщений...";
 
-  renderRoomList();
+  renderChatList();
 
-  await new Promise((r) => setTimeout(r, 20));
-  activeKeys = CryptoEngine.deriveKeys(room.secret, room.id);
+  await new Promise((r) => setTimeout(r, 15));
+  activeKeys = CryptoEngine.deriveKeys(chat.room_id);
   await fetchNewMessages(true);
 }
 
 async function fetchNewMessages(forceScroll = false) {
-  if (!serverUrl || !activeRoom || !activeKeys) return;
+  if (!activeChat || !activeKeys) return;
 
   const wasNearBottom =
     elMessages.scrollHeight - elMessages.scrollTop - elMessages.clientHeight < 120;
@@ -389,13 +421,12 @@ async function fetchNewMessages(forceScroll = false) {
   try {
     let keepFetching = true;
     while (keepFetching) {
-      const url = `${serverUrl}/api/messages?room_id=${encodeURIComponent(activeRoom.id)}&after_id=${lastLoadedId}`;
+      const url = `${serverUrl}/api/messages?room_id=${encodeURIComponent(activeChat.room_id)}&after_id=${lastLoadedId}`;
       const res = await fetch(url);
       if (!res.ok) throw new Error();
 
       const data = await res.json();
-      elServerDot.classList.add("online");
-      elRoomSubtitle.textContent = "Подключено к серверу J1 Mini • E2EE";
+      elRoomSubtitle.textContent = "В сети • E2EE";
 
       const list = data.messages || [];
       if (list.length > 0) {
@@ -407,7 +438,7 @@ async function fetchNewMessages(forceScroll = false) {
             const decrypted = CryptoEngine.decryptObject(row.payload, activeKeys);
             appendMessageBubble(decrypted);
           } catch (err) {
-            appendErrorBubble("⚠️ Сообщение зашифровано другим секретным ключом");
+            appendErrorBubble("Не удалось расшифровать сообщение");
           }
         }
       }
@@ -419,22 +450,14 @@ async function fetchNewMessages(forceScroll = false) {
       elMessages.scrollTop = elMessages.scrollHeight;
     }
   } catch (e) {
-    elServerDot.classList.remove("online");
-    elRoomSubtitle.textContent = "⚠️ Нет связи с сервером J1 Mini";
+    elRoomSubtitle.textContent = "Нет связи с сервером";
   }
 }
 
 function appendMessageBubble(msg) {
-  const isMe = msg.sender === myNickname;
+  const isMe = msg.sender === myUsername;
   const div = document.createElement("div");
   div.className = `message ${isMe ? "out" : "in"}`;
-
-  if (!isMe) {
-    const author = document.createElement("div");
-    author.className = "msg-author";
-    author.textContent = msg.sender;
-    div.appendChild(author);
-  }
 
   if (msg.attachment) {
     if (msg.attachment.kind === "image") {
@@ -447,12 +470,12 @@ function appendMessageBubble(msg) {
     } else if (msg.attachment.kind === "file") {
       const card = document.createElement("div");
       card.className = "msg-file-card";
-      card.title = "Нажми, чтобы скачать файл";
+      card.title = "Нажмите, чтобы скачать файл";
       card.innerHTML = `
-        <div class="file-icon">📄</div>
+        <div class="file-icon">FILE</div>
         <div class="file-info">
           <div class="file-name">${escapeHtml(msg.attachment.name)}</div>
-          <div class="file-meta">${formatBytes(msg.attachment.size)} • Нажми для скачивания</div>
+          <div class="file-meta">${formatBytes(msg.attachment.size)}</div>
         </div>
       `;
       card.onclick = () => downloadDataUrl(msg.attachment.dataUrl, msg.attachment.name);
@@ -468,7 +491,7 @@ function appendMessageBubble(msg) {
 
   const meta = document.createElement("div");
   meta.className = "msg-meta";
-  meta.innerHTML = `<span>🔒</span><span>${escapeHtml(msg.time)}</span>`;
+  meta.textContent = msg.time;
   div.appendChild(meta);
 
   elMessages.appendChild(div);
@@ -481,7 +504,7 @@ function appendErrorBubble(text) {
   elMessages.appendChild(div);
 }
 
-// === Обработка фото (сжатие до 12 МП) и файлов (до 10 МБ, без видео) ===
+// === Обработка фото (автосжатие до 12 МП) и файлов (до 10 МБ, без видео) ===
 document.getElementById("attach-btn").onclick = () => {
   elFileInput.value = "";
   elFileInput.click();
@@ -516,7 +539,7 @@ async function processSelectedFile(file) {
     VIDEO_EXTENSIONS.some((ext) => lowerName.endsWith(ext));
 
   if (isVideo) {
-    alert("Отправка видео отключена. Можно отправлять только фото и обычные файлы до 10 МБ.");
+    alert("Отправка видео не поддерживается.");
     return;
   }
 
@@ -527,7 +550,7 @@ async function processSelectedFile(file) {
     try {
       const compressed = await compressImageTo12MP(file);
       if (compressed.size > MAX_FILE_BYTES) {
-        alert("Даже после сжатия фото весит больше 10 МБ. Выбери файл поменьше.");
+        alert("Размер изображения превышает 10 МБ.");
         return;
       }
       pendingAttachment = compressed;
@@ -539,7 +562,7 @@ async function processSelectedFile(file) {
   }
 
   if (file.size > MAX_FILE_BYTES) {
-    alert(`Файл слишком большой (${formatBytes(file.size)}). Максимальный размер — 10 МБ.`);
+    alert(`Файл слишком большой (${formatBytes(file.size)}). Максимум — 10 МБ.`);
     return;
   }
 
@@ -643,10 +666,10 @@ function showAttachmentPreview() {
     `;
   } else {
     elAttachmentPreviewContent.innerHTML = `
-      <div class="file-icon">📄</div>
+      <div class="file-icon">FILE</div>
       <div>
         <div class="preview-text">${escapeHtml(pendingAttachment.name)}</div>
-        <div class="preview-sub">Файл • ${formatBytes(pendingAttachment.size)}</div>
+        <div class="preview-sub">${formatBytes(pendingAttachment.size)}</div>
       </div>
     `;
   }
@@ -663,7 +686,7 @@ document.getElementById("remove-attachment-btn").onclick = clearAttachment;
 // === Отправка сообщения ===
 elMessageForm.addEventListener("submit", async (e) => {
   e.preventDefault();
-  if (isSending || !activeRoom || !activeKeys || !serverUrl) return;
+  if (isSending || !activeChat || !activeKeys) return;
 
   const text = elMessageInput.value.trim();
   if (!text && !pendingAttachment) return;
@@ -672,7 +695,7 @@ elMessageForm.addEventListener("submit", async (e) => {
   elSendBtn.disabled = true;
 
   const msgObj = {
-    sender: myNickname,
+    sender: myUsername,
     text,
     time: getCurrentTime(),
     attachment: pendingAttachment
@@ -691,7 +714,7 @@ elMessageForm.addEventListener("submit", async (e) => {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        room_id: activeRoom.id,
+        room_id: activeChat.room_id,
         payload: encryptedPayload,
         created_at: Date.now(),
       }),
@@ -703,14 +726,127 @@ elMessageForm.addEventListener("submit", async (e) => {
     clearAttachment();
     await fetchNewMessages(true);
   } catch (err) {
-    alert("Ошибка отправки: проверь, что сервер на Galaxy J1 Mini запущен и в настройках сайта разрешён небезопасный контент.");
+    alert("Не удалось отправить сообщение. Проверьте подключение к серверу в настройках.");
   } finally {
     isSending = false;
     elSendBtn.disabled = false;
   }
 });
 
-// === Лайтбокс и скачивание ===
+// === Настройки (единое модальное окно) ===
+document.getElementById("settings-btn").onclick = async () => {
+  elSettingsUsernameInput.value = sanitizeHandle(myUsername);
+  elSettingsServerInput.value = serverUrl;
+  elSettingsStatusDot.classList.remove("online");
+  elSettingsStatusText.textContent = "Проверка соединения...";
+  elSettingsModal.classList.remove("hidden");
+
+  await checkServerInSettings(serverUrl);
+};
+
+async function checkServerInSettings(urlToCheck) {
+  try {
+    const res = await fetch(`${urlToCheck}/api/ping`);
+    if (!res.ok) throw new Error();
+    elSettingsStatusDot.classList.add("online");
+    elSettingsStatusText.textContent = "Сервер подключён";
+    return true;
+  } catch (e) {
+    elSettingsStatusDot.classList.remove("online");
+    elSettingsStatusText.textContent = "Сервер недоступен";
+    return false;
+  }
+}
+
+document.getElementById("save-settings-btn").onclick = async () => {
+  const cleanHandle = sanitizeHandle(elSettingsUsernameInput.value);
+  if (!cleanHandle) {
+    alert("Введите корректный юзернейм после символа @");
+    return;
+  }
+
+  let rawUrl = elSettingsServerInput.value.trim() || DEFAULT_SERVER_URL;
+  if (!rawUrl.startsWith("http://") && !rawUrl.startsWith("https://")) {
+    rawUrl = "http://" + rawUrl;
+  }
+
+  myUsername = LocalPrefs.setUsername(cleanHandle);
+  serverUrl = LocalPrefs.setServerUrl(rawUrl);
+  elMyUsernameBadge.textContent = myUsername;
+
+  const ok = await checkServerInSettings(serverUrl);
+  if (ok) {
+    await registerUserOnServer(myUsername);
+    await syncChatsFromServer();
+    setTimeout(() => elSettingsModal.classList.add("hidden"), 350);
+  }
+};
+
+// === Создание нового чата по @username ===
+document.getElementById("new-chat-btn").onclick = () => {
+  elNewChatUsernameInput.value = "";
+  elNewChatError.textContent = "";
+  elNewChatModal.classList.remove("hidden");
+  elNewChatUsernameInput.focus();
+};
+
+async function handleCreateChat() {
+  const peerHandle = sanitizeHandle(elNewChatUsernameInput.value);
+  if (!peerHandle) {
+    elNewChatError.textContent = "Введите юзернейм после @";
+    return;
+  }
+
+  const peerUsername = `@${peerHandle}`;
+  elNewChatError.textContent = "Поиск пользователя...";
+
+  try {
+    // Гарантируем, что наш собственный аккаунт записан в базе
+    await registerUserOnServer(myUsername);
+
+    const res = await fetch(`${serverUrl}/api/chats`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        me: myUsername,
+        peer: peerUsername,
+      }),
+    });
+
+    const data = await res.json();
+    if (!res.ok) {
+      elNewChatError.textContent = data.error || `Пользователь ${peerUsername} не найден`;
+      return;
+    }
+
+    elNewChatModal.classList.add("hidden");
+    await syncChatsFromServer();
+    openChat(data.chat);
+  } catch (e) {
+    elNewChatError.textContent = "Нет связи с сервером. Проверьте настройки.";
+  }
+}
+
+document.getElementById("create-chat-confirm-btn").onclick = handleCreateChat;
+elNewChatUsernameInput.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") {
+    e.preventDefault();
+    handleCreateChat();
+  }
+});
+
+// === Очистка чата и лайтбокс ===
+document.getElementById("clear-chat-btn").onclick = async () => {
+  if (!activeChat) return;
+  if (!confirm(`Удалить всю переписку с ${activeChat.peer}?`)) return;
+
+  await fetch(`${serverUrl}/api/messages?room_id=${encodeURIComponent(activeChat.room_id)}`, {
+    method: "DELETE",
+  });
+  lastLoadedId = 0;
+  elMessages.innerHTML = "";
+};
+
 function openLightbox(attachment) {
   elLightboxImg.src = attachment.dataUrl;
   elLightboxCaption.textContent = `${attachment.name} (${formatBytes(attachment.size)})`;
@@ -727,114 +863,10 @@ function downloadDataUrl(dataUrl, filename) {
   document.body.removeChild(link);
 }
 
-// === Модальные окна и управление чатами ===
-function openServerModal() {
-  elServerUrlInput.value = serverUrl || "http://192.168.1.";
-  elServerModalStatus.textContent = "";
-  elServerModal.classList.remove("hidden");
-}
-
-document.getElementById("server-settings-btn").onclick = openServerModal;
-
-async function handleSaveServer() {
-  let val = elServerUrlInput.value.trim();
-  if (!val) return;
-  if (!val.startsWith("http://") && !val.startsWith("https://")) {
-    val = "http://" + val;
-  }
-  serverUrl = val.replace(/\/+$/, "");
-  LocalPrefs.setServerUrl(serverUrl);
-  elServerModalStatus.textContent = "Проверка связи...";
-
-  const ok = await checkServerPing();
-  if (ok) {
-    elServerModalStatus.textContent = "✅ Связь с сервером J1 Mini есть!";
-    setTimeout(() => elServerModal.classList.add("hidden"), 600);
-    if (activeRoom) openRoom(activeRoom);
-  } else {
-    const isHttpsPage = window.location.protocol === "https:" && serverUrl.startsWith("http://");
-    elServerModalStatus.textContent = isHttpsPage
-      ? "❌ Браузер заблокировал HTTP с HTTPS-страницы GitHub Pages. Разреши «Небезопасный контент» в настройках сайта (значок слева от адресной строки)."
-      : "❌ Сервер не отвечает. Проверь IP, порт 8080 и Wi-Fi.";
-  }
-}
-
-document.getElementById("save-server-btn").onclick = handleSaveServer;
-elServerUrlInput.addEventListener("keydown", (e) => {
-  if (e.key === "Enter") {
-    e.preventDefault();
-    handleSaveServer();
-  }
-});
-
-document.getElementById("new-room-btn").onclick = () => {
-  elRoomNameInput.value = "";
-  elRoomIdInput.value = "";
-  elRoomSecretInput.value = "";
-  elRoomModalStatus.textContent = "";
-  elRoomModal.classList.remove("hidden");
-};
-
-document.getElementById("gen-room-id-btn").onclick = () => {
-  const rand = Math.random().toString(36).substring(2, 8);
-  elRoomIdInput.value = `tlc-${rand}`;
-};
-
-document.getElementById("join-room-btn").onclick = () => {
-  const name = elRoomNameInput.value.trim() || "Чат tlcgram";
-  const id = elRoomIdInput.value.trim();
-  const secret = elRoomSecretInput.value.trim();
-
-  if (!id || !secret) {
-    elRoomModalStatus.textContent = "Заполни ID комнаты и секретный ключ!";
-    return;
-  }
-
-  let existing = rooms.find((r) => r.id === id);
-  if (existing) {
-    existing.name = name;
-    existing.secret = secret;
-  } else {
-    existing = { id, name, secret };
-    rooms.unshift(existing);
-  }
-
-  LocalPrefs.saveRooms(rooms);
-  elRoomModal.classList.add("hidden");
-  openRoom(existing);
-};
-
-document.getElementById("share-room-btn").onclick = () => {
-  if (!activeRoom) return;
-  const info = `Вход в tlcgram (${window.location.href}):\nСервер: ${serverUrl}\nID комнаты: ${activeRoom.id}\nСекретный ключ: ${activeRoom.secret}`;
-  navigator.clipboard.writeText(info);
-  alert("Данные для входа в чат скопированы в буфер обмена!");
-};
-
-document.getElementById("clear-chat-btn").onclick = async () => {
-  if (!activeRoom || !serverUrl) return;
-  if (!confirm("Удалить всю переписку и файлы этой комнаты с сервера J1 Mini?")) return;
-
-  await fetch(`${serverUrl}/api/messages?room_id=${encodeURIComponent(activeRoom.id)}`, {
-    method: "DELETE",
-  });
-  lastLoadedId = 0;
-  elMessages.innerHTML = "";
-};
-
-document.getElementById("edit-nick-btn").onclick = () => {
-  const next = prompt("Введи свой никнейм:", myNickname);
-  if (next && next.trim()) {
-    myNickname = next.trim();
-    LocalPrefs.setNickname(myNickname);
-    elMyNick.textContent = myNickname;
-  }
-};
-
 document.querySelectorAll(".close-modal").forEach((btn) => {
   btn.onclick = () => {
-    elServerModal.classList.add("hidden");
-    elRoomModal.classList.add("hidden");
+    elSettingsModal.classList.add("hidden");
+    elNewChatModal.classList.add("hidden");
     elLightboxModal.classList.add("hidden");
   };
 });
