@@ -7,161 +7,172 @@
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
-  <!-- Авторизация и регистрация -->
-  <div id="auth-screen" class="auth-screen">
+  <!-- Экран входа и регистрации (открывается первым) -->
+  <section id="auth-screen" class="auth-screen">
     <div class="auth-card">
-      <div class="auth-top-bar">
-        <span class="app-title">tlcgram</span>
-        <button id="auth-settings-btn" class="m3-icon-btn" title="Настройки">⚙️</button>
+      <div class="auth-top">
+        <span class="brand-title">tlcgram</span>
+        <button type="button" id="open-settings-auth" class="m3-icon" title="Настройки">⚙️</button>
       </div>
 
       <div class="m3-segmented">
-        <button type="button" id="tab-login-btn" class="seg-btn active">Войти</button>
-        <button type="button" id="tab-register-btn" class="seg-btn">Зарегистрироваться</button>
+        <button type="button" id="btn-tab-login" class="seg-btn active">Войти</button>
+        <button type="button" id="btn-tab-register" class="seg-btn">Зарегистрироваться</button>
       </div>
 
-      <form id="login-form" class="auth-form">
-        <label class="field-label">Юзернейм</label>
-        <div class="m3-at-field">
-          <span class="at-prefix">@</span>
-          <input type="text" id="login-username-input" placeholder="username" autocomplete="username" />
+      <!-- Форма входа -->
+      <form id="form-login" class="auth-form">
+        <label class="m3-label" for="login-user">Юзернейм</label>
+        <div class="m3-at-box">
+          <span class="at-sign">@</span>
+          <input type="text" id="login-user" placeholder="username" autocomplete="username" />
         </div>
-        <label class="field-label">Пароль</label>
-        <input type="password" id="login-password-input" class="m3-text-field" placeholder="Введите пароль" />
-        <div id="login-error" class="field-error"></div>
-        <button type="submit" id="login-submit-btn" class="m3-filled-btn full-btn">Войти</button>
+
+        <label class="m3-label" for="login-pass">Пароль</label>
+        <input type="password" id="login-pass" class="m3-input" placeholder="Введите пароль" autocomplete="current-password" />
+
+        <div id="login-msg" class="m3-error"></div>
+        <button type="submit" id="login-submit" class="m3-btn-primary m3-full">Войти</button>
       </form>
 
-      <form id="register-form" class="auth-form hidden">
-        <label class="field-label">Придумайте юзернейм</label>
-        <div class="m3-at-field">
-          <span class="at-prefix">@</span>
-          <input type="text" id="reg-username-input" placeholder="username" autocomplete="off" />
+      <!-- Форма регистрации -->
+      <form id="form-register" class="auth-form hidden">
+        <label class="m3-label" for="reg-user">Придумайте юзернейм</label>
+        <div class="m3-at-box">
+          <span class="at-sign">@</span>
+          <input type="text" id="reg-user" placeholder="username" autocomplete="off" />
         </div>
-        <label class="field-label">Придумайте пароль (минимум 8 символов)</label>
-        <input type="password" id="reg-password-input" class="m3-text-field" placeholder="Минимум 8 символов" />
-        <div id="reg-error" class="field-error"></div>
-        <button type="submit" id="reg-submit-btn" class="m3-filled-btn full-btn">Зарегистрироваться</button>
+
+        <label class="m3-label" for="reg-pass">Придумайте пароль (минимум 8 символов)</label>
+        <input type="password" id="reg-pass" class="m3-input" placeholder="Минимум 8 символов" autocomplete="new-password" />
+
+        <div id="reg-msg" class="m3-error"></div>
+        <button type="submit" id="reg-submit" class="m3-btn-primary m3-full">Зарегистрироваться</button>
       </form>
     </div>
-  </div>
+  </section>
 
-  <!-- Мессенджер -->
-  <div id="app" class="app hidden">
+  <!-- Основной экран мессенджера -->
+  <div id="main-app" class="app hidden">
     <aside class="sidebar">
       <div class="sidebar-top">
-        <div class="app-bar">
-          <div class="app-title-group">
-            <span class="app-title">tlcgram</span>
-            <span id="my-username-badge" class="user-chip">@username</span>
+        <div class="top-row">
+          <div class="brand-group">
+            <span class="brand-title">tlcgram</span>
+            <span id="current-user-chip" class="user-chip">@username</span>
           </div>
-          <button id="settings-btn" class="m3-icon-btn" title="Настройки">⚙️</button>
+          <button type="button" id="open-settings-app" class="m3-icon" title="Настройки">⚙️</button>
         </div>
-        <button id="new-chat-btn" class="m3-fab">+ Создать новый чат</button>
+
+        <button type="button" id="btn-new-chat" class="m3-fab">+ Создать новый чат</button>
       </div>
-      <div id="chat-list" class="chat-list"></div>
+
+      <div id="chats-container" class="chats-container"></div>
     </aside>
 
-    <main class="chat-area">
-      <div id="empty-state" class="empty-state">
-        <div class="m3-surface-card">
+    <main class="chat-panel">
+      <div id="chat-placeholder" class="chat-placeholder">
+        <div class="m3-card">
           <h2>tlcgram</h2>
-          <p>Выберите чат из списка или создайте новый по <b>@username</b>.</p>
+          <p>Выберите чат или нажмите «+ Создать новый чат» и введите @username.</p>
         </div>
       </div>
 
-      <div id="active-chat" class="active-chat hidden">
-        <header class="chat-header">
-          <div class="peer-details">
-            <button id="back-btn" class="m3-icon-btn mobile-only" title="Назад">←</button>
+      <div id="chat-room" class="chat-room hidden">
+        <header class="room-header">
+          <div class="room-peer">
+            <button type="button" id="btn-back" class="m3-icon mobile-only" title="Назад">←</button>
             <div id="room-avatar" class="m3-avatar">@</div>
-            <div class="peer-text">
-              <h3 id="room-title">@username</h3>
-              <span id="room-subtitle" class="peer-status">Синхронизация...</span>
+            <div class="room-peer-info">
+              <h3 id="room-peer-name">@username</h3>
+              <span id="room-peer-status" class="room-status">Подключение...</span>
             </div>
           </div>
-          <button id="clear-chat-btn" class="m3-icon-btn danger" title="Очистить историю">🗑️</button>
+          <button type="button" id="btn-clear-room" class="m3-icon danger" title="Очистить историю">🗑️</button>
         </header>
 
-        <div id="messages-container" class="messages-container"></div>
+        <div id="messages-list" class="messages-list"></div>
 
-        <div id="attachment-preview" class="attachment-preview hidden">
-          <div id="attachment-preview-content" class="attachment-preview-content"></div>
-          <button type="button" id="remove-attachment-btn" class="m3-icon-btn">✖</button>
+        <div id="attach-bar" class="attach-bar hidden">
+          <div id="attach-info" class="attach-info"></div>
+          <button type="button" id="btn-clear-attach" class="m3-icon" title="Убрать файл">✖</button>
         </div>
 
-        <form id="message-form" class="message-composer">
-          <input type="file" id="file-input" class="hidden" />
-          <button type="button" id="attach-btn" class="m3-attach-btn" title="Прикрепить фото или файл">📎</button>
-          <div class="composer-pill">
-            <input type="text" id="message-input" placeholder="Сообщение..." autocomplete="off" />
+        <form id="composer-form" class="composer-form">
+          <input type="file" id="file-picker" class="hidden" />
+          <button type="button" id="btn-pick-file" class="m3-attach" title="Прикрепить фото или файл">📎</button>
+          <div class="composer-input-wrap">
+            <input type="text" id="msg-input" placeholder="Сообщение..." autocomplete="off" />
           </div>
-          <button type="submit" id="send-btn" class="m3-send-fab">➤</button>
+          <button type="submit" id="btn-send" class="m3-send" title="Отправить">➤</button>
         </form>
       </div>
     </main>
   </div>
 
-  <!-- Настройки -->
-  <div id="settings-modal" class="m3-scrim hidden">
+  <!-- Модалка настроек -->
+  <div id="modal-settings" class="m3-backdrop hidden">
     <div class="m3-dialog">
-      <div class="dialog-header">
+      <div class="dialog-head">
         <h3>Настройки</h3>
-        <button class="m3-icon-btn close-modal">✖</button>
+        <button type="button" class="m3-icon btn-close-modal">✖</button>
       </div>
       <div class="dialog-body">
-        <div id="settings-account-row" class="account-box hidden">
-          <span class="field-label">Аккаунт</span>
-          <strong id="settings-current-user" class="account-name">@username</strong>
+        <div id="settings-user-box" class="user-box hidden">
+          <span>Аккаунт:</span>
+          <strong id="settings-user-val">@username</strong>
         </div>
-        <label class="field-label">Адрес сервера</label>
-        <input type="text" id="settings-server-input" class="m3-text-field" placeholder="http://192.168.0.186:8080" />
-        <div class="status-row">
-          <span id="settings-status-dot" class="status-dot"></span>
-          <span id="settings-status-text" class="status-text">Проверка соединения...</span>
+
+        <label class="m3-label" for="settings-server">Адрес сервера</label>
+        <input type="text" id="settings-server" class="m3-input" placeholder="http://192.168.0.186:8080" />
+
+        <div class="ping-row">
+          <span id="ping-dot" class="ping-dot"></span>
+          <span id="ping-text" class="ping-text">Проверка...</span>
         </div>
-        <button type="button" id="logout-btn" class="m3-danger-btn hidden">Выйти из аккаунта</button>
+
+        <button type="button" id="btn-logout" class="m3-btn-danger hidden">Выйти из аккаунта</button>
       </div>
-      <div class="dialog-actions">
-        <button type="button" class="m3-text-btn close-modal">Отмена</button>
-        <button type="button" id="save-settings-btn" class="m3-filled-btn">Сохранить</button>
+      <div class="dialog-foot">
+        <button type="button" class="m3-btn-text btn-close-modal">Отмена</button>
+        <button type="button" id="btn-save-settings" class="m3-btn-primary">Сохранить</button>
       </div>
     </div>
   </div>
 
-  <!-- Новый чат -->
-  <div id="new-chat-modal" class="m3-scrim hidden">
+  <!-- Модалка создания нового чата -->
+  <div id="modal-new-chat" class="m3-backdrop hidden">
     <div class="m3-dialog">
-      <div class="dialog-header">
+      <div class="dialog-head">
         <h3>Новый чат</h3>
-        <button class="m3-icon-btn close-modal">✖</button>
+        <button type="button" class="m3-icon btn-close-modal">✖</button>
       </div>
       <div class="dialog-body">
-        <label class="field-label">Введите @username пользователя</label>
-        <div class="m3-at-field">
-          <span class="at-prefix">@</span>
-          <input type="text" id="new-chat-username-input" placeholder="username" autocomplete="off" />
+        <label class="m3-label" for="new-chat-user">Введите @username пользователя</label>
+        <div class="m3-at-box">
+          <span class="at-sign">@</span>
+          <input type="text" id="new-chat-user" placeholder="username" autocomplete="off" />
         </div>
-        <div id="new-chat-error" class="field-error"></div>
+        <div id="new-chat-msg" class="m3-error"></div>
       </div>
-      <div class="dialog-actions">
-        <button type="button" class="m3-text-btn close-modal">Отмена</button>
-        <button type="button" id="create-chat-confirm-btn" class="m3-filled-btn">Создать чат</button>
+      <div class="dialog-foot">
+        <button type="button" class="m3-btn-text btn-close-modal">Отмена</button>
+        <button type="button" id="btn-create-chat" class="m3-btn-primary">Создать</button>
       </div>
     </div>
   </div>
 
-  <!-- Просмотр фото -->
-  <div id="lightbox-modal" class="m3-scrim hidden">
-    <div class="lightbox-card">
-      <div class="lightbox-top">
-        <span id="lightbox-caption">Фото</span>
-        <div class="lightbox-actions">
-          <button id="lightbox-download-btn" class="m3-tonal-btn">Скачать</button>
-          <button class="m3-icon-btn close-modal">✖</button>
+  <!-- Модалка просмотра фото -->
+  <div id="modal-photo" class="m3-backdrop hidden">
+    <div class="photo-dialog">
+      <div class="photo-head">
+        <span id="photo-title">Фото</span>
+        <div class="photo-actions">
+          <button type="button" id="btn-download-photo" class="m3-btn-tonal">Скачать</button>
+          <button type="button" class="m3-icon btn-close-modal">✖</button>
         </div>
       </div>
-      <img id="lightbox-img" src="" alt="Фото" />
+      <img id="photo-preview-img" src="" alt="Фото" />
     </div>
   </div>
 
