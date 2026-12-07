@@ -3,123 +3,51 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>tlcgram — P2P Encrypted Messenger</title>
+  <title>tlcgram</title>
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
   <div class="app">
-    <!-- Левая панель: профиль и список чатов -->
+    <!-- Левая панель -->
     <aside class="sidebar">
       <div class="sidebar-header">
         <div class="brand">
-          <span class="brand-logo">✈️</span>
+          <span class="brand-mark">TLC</span>
           <span class="brand-name">tlcgram</span>
-          <span class="badge-e2ee">P2P E2EE</span>
+          <span class="badge-e2ee">E2EE</span>
         </div>
+
         <div class="profile-bar">
           <div class="user-info">
-            <span class="status-dot online"></span>
+            <span id="server-dot" class="status-dot"></span>
             <span id="my-nickname">tlc zekapro509</span>
           </div>
-          <button id="edit-nick-btn" class="icon-btn" title="Сменить ник">✏️</button>
+          <div class="profile-actions">
+            <button id="server-settings-btn" class="icon-btn" title="Настроить адрес сервера">⚙️</button>
+            <button id="edit-nick-btn" class="icon-btn" title="Сменить ник">✏️</button>
+          </div>
         </div>
-        <button id="new-chat-btn" class="primary-btn">+ Новый P2P-чат</button>
+
+        <div id="server-status-label" class="server-label">Проверка сервера...</div>
+        <button id="new-room-btn" class="primary-btn">+ Создать / Войти в чат</button>
       </div>
 
-      <div id="chat-list" class="chat-list">
-        <!-- Список чатов подгружается из памяти устройства -->
-      </div>
+      <div id="chat-list" class="chat-list"></div>
     </aside>
 
-    <!-- Правая панель: окно переписки -->
+    <!-- Правая панель -->
     <main class="chat-area">
       <div id="empty-state" class="empty-state">
         <div class="empty-box">
-          <h2>Добро пожаловать в tlcgram</h2>
-          <p>Все сообщения хранятся локально на устройстве и передаются напрямую собеседнику с шифрованием AES-256.</p>
-          <p class="hint">Нажми <b>«+ Новый P2P-чат»</b> слева, чтобы создать код подключения.</p>
+          <h2>tlcgram</h2>
+          <p>Личный мессенджер с хранением истории на твоём сервере Galaxy J1 Mini и сквозным шифрованием.</p>
+          <div class="hint">
+            <p><b>Как начать:</b></p>
+            <p>1. Нажми <b>⚙️</b> слева и укажи IP-адрес сервера (если ещё не указан).</p>
+            <p>2. Нажми <b>«+ Создать / Войти в чат»</b>, задай ID комнаты и секретный ключ.</p>
+          </div>
         </div>
       </div>
 
       <div id="active-chat" class="active-chat hidden">
-        <header class="chat-header">
-          <div class="peer-details">
-            <div id="peer-avatar" class="avatar">?</div>
-            <div>
-              <div class="peer-title-row">
-                <h3 id="peer-name">Собеседник</h3>
-                <span id="key-fingerprint" class="fingerprint" title="Отпечаток ключа шифрования">🔑 Ожидание ключей...</span>
-              </div>
-              <span id="peer-status" class="peer-status">Офлайн (история из памяти)</span>
-            </div>
-          </div>
-          <div class="chat-actions">
-            <button id="reconnect-btn" class="secondary-btn" title="Установить P2P-соединение для этого чата">🔌 Подключить</button>
-            <button id="clear-chat-btn" class="danger-btn" title="Удалить сообщения из памяти">🗑️</button>
-          </div>
-        </header>
-
-        <div id="messages-container" class="messages-container"></div>
-
-        <form id="message-form" class="message-form">
-          <input
-            type="text"
-            id="message-input"
-            placeholder="Написать зашифрованное сообщение..."
-            autocomplete="off"
-            disabled
-          />
-          <button type="submit" id="send-btn" class="send-btn" disabled>➤</button>
-        </form>
-      </div>
-    </main>
-  </div>
-
-  <!-- Модальное окно P2P-подключения -->
-  <div id="p2p-modal" class="modal hidden">
-    <div class="modal-content">
-      <div class="modal-header">
-        <h3>Прямое P2P-соединение</h3>
-        <button id="close-modal-btn" class="icon-btn">✖</button>
-      </div>
-
-      <div class="tabs">
-        <button id="tab-create" class="tab-btn active">1. Я создаю чат</button>
-        <button id="tab-join" class="tab-btn">2. Мне прислали код</button>
-      </div>
-
-      <!-- Вкладка 1: Инициатор -->
-      <div id="panel-create" class="tab-panel">
-        <p class="step-desc"><b>Шаг 1.</b> Скопируй этот код приглашения и отправь другу любым способом:</p>
-        <div class="code-row">
-          <textarea id="offer-output" readonly rows="3" placeholder="Генерация P2P-ключа..."></textarea>
-          <button id="copy-offer-btn" class="secondary-btn">Копировать</button>
-        </div>
-
-        <p class="step-desc"><b>Шаг 2.</b> Вставь ответный код, который пришлёт друг, и нажми «Соединить»:</p>
-        <textarea id="answer-input" rows="3" placeholder="Вставь сюда ответный код от друга..."></textarea>
-        <button id="connect-answer-btn" class="primary-btn full-width">🔗 Соединить</button>
-      </div>
-
-      <!-- Вкладка 2: Принимающий -->
-      <div id="panel-join" class="tab-panel hidden">
-        <p class="step-desc"><b>Шаг 1.</b> Вставь код приглашения, который прислал друг:</p>
-        <textarea id="offer-input" rows="3" placeholder="Вставь сюда код приглашения..."></textarea>
-        <button id="generate-answer-btn" class="primary-btn full-width">⚙️ Создать ответный код</button>
-
-        <div id="answer-output-box" class="hidden">
-          <p class="step-desc"><b>Шаг 2.</b> Скопируй свой ответный код и отправь обратно другу:</p>
-          <div class="code-row">
-            <textarea id="answer-output" readonly rows="3"></textarea>
-            <button id="copy-answer-btn" class="secondary-btn">Копировать</button>
-          </div>
-        </div>
-      </div>
-
-      <div id="modal-status" class="modal-status"></div>
-    </div>
-  </div>
-
-  <script src="script.js"></script>
-</body>
-</html>
+        <header class="chat
