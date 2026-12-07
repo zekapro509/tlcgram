@@ -7,17 +7,28 @@
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
-  <!-- Экран входа и регистрации (открывается первым) -->
+  <!-- Экран входа и регистрации -->
   <section id="auth-screen" class="auth-screen">
     <div class="auth-card">
       <div class="auth-top">
         <span class="brand-title">tlcgram</span>
-        <button type="button" id="open-settings-auth" class="m3-icon" title="Настройки">⚙️</button>
+        <button type="button" id="open-settings-auth" class="m3-icon" title="Настройки" aria-label="Настройки">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3"></circle>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+          </svg>
+        </button>
       </div>
 
       <div class="m3-segmented">
         <button type="button" id="btn-tab-login" class="seg-btn active">Войти</button>
         <button type="button" id="btn-tab-register" class="seg-btn">Зарегистрироваться</button>
+      </div>
+
+      <!-- Сохранённые аккаунты для быстрого выбора на экране входа -->
+      <div id="auth-saved-wrap" class="saved-accounts-wrap hidden">
+        <div class="m3-label">Сохранённые аккаунты</div>
+        <div id="auth-saved-list" class="saved-chips"></div>
       </div>
 
       <!-- Форма входа -->
@@ -59,9 +70,14 @@
         <div class="top-row">
           <div class="brand-group">
             <span class="brand-title">tlcgram</span>
-            <span id="current-user-chip" class="user-chip">@username</span>
+            <span id="current-user-chip" class="user-chip"></span>
           </div>
-          <button type="button" id="open-settings-app" class="m3-icon" title="Настройки">⚙️</button>
+          <button type="button" id="open-settings-app" class="m3-icon" title="Настройки" aria-label="Настройки">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="3"></circle>
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+            </svg>
+          </button>
         </div>
 
         <button type="button" id="btn-new-chat" class="m3-fab">+ Создать новый чат</button>
@@ -81,46 +97,108 @@
       <div id="chat-room" class="chat-room hidden">
         <header class="room-header">
           <div class="room-peer">
-            <button type="button" id="btn-back" class="m3-icon mobile-only" title="Назад">←</button>
+            <button type="button" id="btn-back" class="m3-icon mobile-only" title="Назад" aria-label="Назад">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <line x1="19" y1="12" x2="5" y2="12"></line>
+                <polyline points="12 19 5 12 12 5"></polyline>
+              </svg>
+            </button>
             <div id="room-avatar" class="m3-avatar">@</div>
             <div class="room-peer-info">
-              <h3 id="room-peer-name">@username</h3>
+              <h3 id="room-peer-name"></h3>
               <span id="room-peer-status" class="room-status">Подключение...</span>
             </div>
           </div>
-          <button type="button" id="btn-clear-room" class="m3-icon danger" title="Удалить переписку">🗑️</button>
+          <button type="button" id="btn-clear-room" class="m3-icon" title="Удалить переписку" aria-label="Удалить переписку">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="3 6 5 6 21 6"></polyline>
+              <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path>
+              <path d="M10 11v6"></path>
+              <path d="M14 11v6"></path>
+              <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path>
+            </svg>
+          </button>
         </header>
 
         <div id="messages-list" class="messages-list"></div>
 
         <div id="attach-bar" class="attach-bar hidden">
           <div id="attach-info" class="attach-info"></div>
-          <button type="button" id="btn-clear-attach" class="m3-icon" title="Убрать файл">✖</button>
+          <button type="button" id="btn-clear-attach" class="m3-icon" title="Убрать файл" aria-label="Убрать файл">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="18" y1="6" x2="6" y2="18"></line>
+              <line x1="6" y1="6" x2="18" y2="18"></line>
+            </svg>
+          </button>
         </div>
 
         <form id="composer-form" class="composer-form">
+          <!-- Скрытые инпуты для камеры, галереи и файлов -->
+          <input type="file" id="camera-picker" accept="image/*" capture="environment" class="hidden" />
+          <input type="file" id="gallery-picker" accept="image/*" class="hidden" />
           <input type="file" id="file-picker" class="hidden" />
-          <button type="button" id="btn-pick-file" class="m3-attach" title="Прикрепить фото или файл">📎</button>
+
+          <!-- Всплывающее меню вложений -->
+          <div id="attach-menu" class="attach-menu">
+            <button type="button" id="btn-pick-camera" class="attach-menu-item">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path>
+                <circle cx="12" cy="13" r="4"></circle>
+              </svg>
+              <span>Камера</span>
+            </button>
+            <button type="button" id="btn-pick-gallery" class="attach-menu-item">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
+                <circle cx="8.5" cy="8.5" r="1.5"></circle>
+                <polyline points="21 15 16 10 5 21"></polyline>
+              </svg>
+              <span>Галерея</span>
+            </button>
+            <button type="button" id="btn-pick-doc" class="attach-menu-item">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                <polyline points="14 2 14 8 20 8"></polyline>
+              </svg>
+              <span>Файл</span>
+            </button>
+          </div>
+
+          <button type="button" id="btn-pick-file" class="m3-attach" title="Прикрепить" aria-label="Прикрепить">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"></path>
+            </svg>
+          </button>
           <div class="composer-input-wrap">
             <input type="text" id="msg-input" placeholder="Сообщение..." autocomplete="off" />
           </div>
-          <button type="submit" id="btn-send" class="m3-send" title="Отправить">➤</button>
+          <button type="submit" id="btn-send" class="m3-send" title="Отправить" aria-label="Отправить">
+            <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="22" y1="2" x2="11" y2="13"></line>
+              <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
+            </svg>
+          </button>
         </form>
       </div>
     </main>
   </div>
 
   <!-- Модалка настроек -->
-  <div id="modal-settings" class="m3-backdrop hidden">
+  <div id="modal-settings" class="m3-backdrop">
     <div class="m3-dialog">
       <div class="dialog-head">
         <h3>Настройки</h3>
-        <button type="button" class="m3-icon btn-close-modal" title="Закрыть">✖</button>
+        <button type="button" class="m3-icon btn-close-modal" title="Закрыть" aria-label="Закрыть">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
       </div>
       <div class="dialog-body">
         <div id="settings-user-box" class="user-box hidden">
           <span>Аккаунт:</span>
-          <strong id="settings-user-val">@username</strong>
+          <strong id="settings-user-val"></strong>
         </div>
 
         <label class="m3-label" for="settings-server">Адрес сервера</label>
@@ -131,6 +209,7 @@
           <span id="ping-text" class="ping-text">Проверка...</span>
         </div>
 
+        <button type="button" id="btn-open-switch" class="m3-btn-tonal hidden">Сменить аккаунт</button>
         <button type="button" id="btn-logout" class="m3-btn-tonal hidden">Выйти из аккаунта</button>
         <button type="button" id="btn-delete-account" class="m3-btn-danger hidden">Удалить аккаунт</button>
         <div id="settings-msg" class="m3-error"></div>
@@ -142,12 +221,54 @@
     </div>
   </div>
 
+  <!-- Модалка смены аккаунта с обязательным вводом пароля -->
+  <div id="modal-switch-account" class="m3-backdrop">
+    <div class="m3-dialog">
+      <div class="dialog-head">
+        <h3>Сменить аккаунт</h3>
+        <button type="button" class="m3-icon btn-close-modal" title="Закрыть" aria-label="Закрыть">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+      <form id="form-switch-account" class="dialog-body">
+        <div id="switch-saved-wrap" class="saved-accounts-wrap hidden">
+          <div class="m3-label">Аккаунты на устройстве</div>
+          <div id="switch-saved-list" class="saved-chips"></div>
+        </div>
+
+        <label class="m3-label" for="switch-user">Юзернейм</label>
+        <div class="m3-at-box">
+          <span class="at-sign">@</span>
+          <input type="text" id="switch-user" placeholder="username" autocomplete="username" />
+        </div>
+
+        <label class="m3-label" for="switch-pass">Пароль от аккаунта</label>
+        <input type="password" id="switch-pass" class="m3-input" placeholder="Введите пароль" autocomplete="current-password" />
+
+        <div id="switch-msg" class="m3-error"></div>
+
+        <div class="dialog-foot">
+          <button type="button" class="m3-btn-text btn-close-modal">Отмена</button>
+          <button type="submit" id="btn-switch-submit" class="m3-btn-primary">Войти</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- Модалка создания нового чата -->
-  <div id="modal-new-chat" class="m3-backdrop hidden">
+  <div id="modal-new-chat" class="m3-backdrop">
     <div class="m3-dialog">
       <div class="dialog-head">
         <h3>Новый чат</h3>
-        <button type="button" class="m3-icon btn-close-modal" title="Закрыть">✖</button>
+        <button type="button" class="m3-icon btn-close-modal" title="Закрыть" aria-label="Закрыть">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
       </div>
       <div class="dialog-body">
         <label class="m3-label" for="new-chat-user">Введите @username пользователя</label>
@@ -165,17 +286,47 @@
   </div>
 
   <!-- Модалка просмотра фото с зумом двумя пальцами -->
-  <div id="modal-photo" class="m3-backdrop hidden">
+  <div id="modal-photo" class="m3-backdrop">
     <div class="photo-dialog">
       <div class="photo-head">
         <div id="photo-title" class="photo-title">Фото</div>
         <div class="photo-actions">
           <button type="button" id="btn-download-photo" class="m3-btn-tonal">Скачать</button>
-          <button type="button" id="btn-close-photo" class="m3-icon btn-close-modal" title="Закрыть">✖</button>
+          <button type="button" id="btn-close-photo" class="m3-icon btn-close-modal" title="Закрыть" aria-label="Закрыть">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="18" y1="6" x2="6" y2="18"></line>
+              <line x1="6" y1="6" x2="18" y2="18"></line>
+            </svg>
+          </button>
         </div>
       </div>
       <div id="photo-stage" class="photo-stage">
         <img id="photo-preview-img" src="" alt="Фото" />
+      </div>
+    </div>
+  </div>
+
+  <!-- Модалка эксклюзивной галочки -->
+  <div id="modal-badge" class="m3-backdrop">
+    <div class="m3-dialog badge-dialog">
+      <div class="dialog-head">
+        <div class="badge-modal-title">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path>
+            <polyline points="22 4 12 14.01 9 11.01"></polyline>
+          </svg>
+          <span id="badge-modal-user">@username</span>
+        </div>
+        <button type="button" class="m3-icon btn-close-modal" title="Закрыть" aria-label="Закрыть">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+      <p id="badge-modal-text" class="badge-modal-text"></p>
+      <div class="dialog-foot">
+        <button type="button" class="m3-btn-primary btn-close-modal">Понятно</button>
       </div>
     </div>
   </div>
