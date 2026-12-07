@@ -98,6 +98,26 @@ document.addEventListener("DOMContentLoaded", function () {
     } catch (e) {}
   }
 
+  function getCachedAvatar(user) {
+    if (!user) return "";
+    try {
+      return localStorage.getItem("tlcgram_avatar_" + user) || "";
+    } catch (e) {
+      return "";
+    }
+  }
+
+  function saveCachedAvatar(user, dataUrl) {
+    if (!user) return;
+    try {
+      if (dataUrl) {
+        localStorage.setItem("tlcgram_avatar_" + user, dataUrl);
+      } else {
+        localStorage.removeItem("tlcgram_avatar_" + user);
+      }
+    } catch (e) {}
+  }
+
   // Шифрование сообщений в браузере
   function deriveRoomKey(roomId) {
     var seed = "tlcgram_key::" + String(roomId || "");
@@ -167,6 +187,42 @@ document.addEventListener("DOMContentLoaded", function () {
     return JSON.parse(new TextDecoder().decode(plain));
   }
 
+  // Форматирование последнего визита с точностью до минуты
+  function formatLastSeen(lastSeenMs, serverNowMs) {
+    var ts = Number(lastSeenMs || 0);
+    if (!ts) return "не в сети";
+    var now = Number(serverNowMs || Date.now());
+    if (now - ts < 15000) {
+      return "в сети";
+    }
+    var d = new Date(ts);
+    var n = new Date(now);
+    var hh = String(d.getHours()).padStart(2, "0");
+    var mm = String(d.getMinutes()).padStart(2, "0");
+    var timeStr = hh + ":" + mm;
+
+    var sameDay =
+      d.getFullYear() === n.getFullYear() &&
+      d.getMonth() === n.getMonth() &&
+      d.getDate() === n.getDate();
+    if (sameDay) {
+      return "был(а) в сети в " + timeStr;
+    }
+
+    var yest = new Date(n.getFullYear(), n.getMonth(), n.getDate() - 1);
+    var isYesterday =
+      d.getFullYear() === yest.getFullYear() &&
+      d.getMonth() === yest.getMonth() &&
+      d.getDate() === yest.getDate();
+    if (isYesterday) {
+      return "был(а) в сети вчера в " + timeStr;
+    }
+
+    var dd = String(d.getDate()).padStart(2, "0");
+    var mo = String(d.getMonth() + 1).padStart(2, "0");
+    return "был(а) в сети " + dd + "." + mo + " в " + timeStr;
+  }
+
   // DOM-элементы
   var authScreen = document.getElementById("auth-screen");
   var mainApp = document.getElementById("main-app");
@@ -197,6 +253,11 @@ document.addEventListener("DOMContentLoaded", function () {
   var roomPeerStatus = document.getElementById("room-peer-status");
   var messagesList = document.getElementById("messages-list");
 
+  var contextBar = document.getElementById("context-bar");
+  var contextBarTitle = document.getElementById("context-bar-title");
+  var contextBarSub = document.getElementById("context-bar-sub");
+  var btnCancelContext = document.getElementById("btn-cancel-context");
+
   var attachBar = document.getElementById("attach-bar");
   var attachInfo = document.getElementById("attach-info");
   var attachMenu = document.getElementById("attach-menu");
@@ -207,8 +268,18 @@ document.addEventListener("DOMContentLoaded", function () {
   var msgInput = document.getElementById("msg-input");
   var btnSend = document.getElementById("btn-send");
 
+  var msgCtxBackdrop = document.getElementById("msg-context-backdrop");
+  var ctxBtnReply = document.getElementById("ctx-btn-reply");
+  var ctxBtnForward = document.getElementById("ctx-btn-forward");
+  var ctxBtnEdit = document.getElementById("ctx-btn-edit");
+  var ctxBtnDelete = document.getElementById("ctx-btn-delete");
+
   var modalSettings = document.getElementById("modal-settings");
-  var settingsUserBox = document.getElementById("settings-user-box");
+  var settingsProfileCard = document.getElementById("settings-profile-card");
+  var settingsAvatarPreview = document.getElementById("settings-avatar-preview");
+  var avatarPicker = document.getElementById("avatar-picker");
+  var btnPickAvatar = document.getElementById("btn-pick-avatar");
+  var btnRemoveAvatar = document.getElementById("btn-remove-avatar");
   var settingsUserVal = document.getElementById("settings-user-val");
   var settingsServerInput = document.getElementById("settings-server");
   var pingDot = document.getElementById("ping-dot");
@@ -217,6 +288,15 @@ document.addEventListener("DOMContentLoaded", function () {
   var btnLogout = document.getElementById("btn-logout");
   var btnDeleteAccount = document.getElementById("btn-delete-account");
   var settingsMsg = document.getElementById("settings-msg");
+
+  var modalAvatarCrop = document.getElementById("modal-avatar-crop");
+  var avatarCropStage = document.getElementById("avatar-crop-stage");
+  var avatarCropImg = document.getElementById("avatar-crop-img");
+  var avatarZoomSlider = document.getElementById("avatar-zoom-slider");
+  var btnSaveAvatar = document.getElementById("btn-save-avatar");
+
+  var modalForward = document.getElementById("modal-forward");
+  var forwardChatsList = document.getElementById("forward-chats-list");
 
   var modalSwitchAccount = document.getElementById("modal-switch-account");
   var switchSavedWrap = document.getElementById("switch-saved-wrap");
@@ -243,11 +323,19 @@ document.addEventListener("DOMContentLoaded", function () {
 
   // Состояние приложения
   var currentUser = "";
+  var myAvatar = "";
   var serverUrl = getServerUrl();
   var chats = [];
   var activeChat = null;
   var lastId = 0;
+  var lastUpdatedSync = 0;
+  var peerReadUpTo = 0;
+  var roomMessagesMap = {};
   var pendingFile = null;
+  var replyTarget = null;
+  var editTarget = null;
+  var contextTargetMsg = null;
+  var forwardTargetMsg = null;
   var sending = false;
   var loopTimer = null;
 
@@ -261,7 +349,10 @@ document.addEventListener("DOMContentLoaded", function () {
 
   function closeAllModals() {
     resetPhotoTransform();
+    closeContextMenu();
     closeModal(modalSettings);
+    closeModal(modalAvatarCrop);
+    closeModal(modalForward);
     closeModal(modalSwitchAccount);
     closeModal(modalNewChat);
     closeModal(modalPhoto);
@@ -283,7 +374,21 @@ document.addEventListener("DOMContentLoaded", function () {
     return (n / (1024 * 1024)).toFixed(2) + " МБ";
   }
 
-  // Отрисовка @username с эксклюзивной галочкой (только для @zekapro509 и @tlczekapro509)
+  // Отрисовка круглой аватарки (фото или инициалы)
+  function renderAvatarElement(el, username, avatarDataUrl) {
+    if (!el) return;
+    el.innerHTML = "";
+    if (avatarDataUrl) {
+      var img = document.createElement("img");
+      img.src = avatarDataUrl;
+      img.alt = username || "";
+      el.appendChild(img);
+    } else {
+      el.textContent = cleanHandle(username).slice(0, 2) || "@";
+    }
+  }
+
+  // Отрисовка @username с эксклюзивной галочкой
   function renderHandleElement(container, username) {
     if (!container) return;
     var norm = normalizeAtHandle(username);
@@ -326,7 +431,223 @@ document.addEventListener("DOMContentLoaded", function () {
     openModal(modalBadge);
   }
 
-  // Зуминг фото двумя пальцами + перетаскивание + двойной тап
+  // ==========================================
+  // Кадрирование круглой аватарки (как в Telegram)
+  // ==========================================
+  var CROP_STAGE_SIZE = 270;
+  var CROP_CIRCLE_DIAMETER = 250;
+  var cropImgNatW = 1;
+  var cropImgNatH = 1;
+  var cropBaseScale = 1;
+  var cropZoom = 1;
+  var cropPanX = 0;
+  var cropPanY = 0;
+  var cropPinchDist = 0;
+  var cropPinchStartZoom = 1;
+  var cropDragStartX = 0;
+  var cropDragStartY = 0;
+  var cropDragOrigX = 0;
+  var cropDragOrigY = 0;
+  var cropDragging = false;
+
+  function clampAvatarPan() {
+    var totalScale = cropBaseScale * cropZoom;
+    var dispW = cropImgNatW * totalScale;
+    var dispH = cropImgNatH * totalScale;
+    var maxPanX = Math.max(0, (dispW - CROP_CIRCLE_DIAMETER) / 2);
+    var maxPanY = Math.max(0, (dispH - CROP_CIRCLE_DIAMETER) / 2);
+    if (cropPanX > maxPanX) cropPanX = maxPanX;
+    if (cropPanX < -maxPanX) cropPanX = -maxPanX;
+    if (cropPanY > maxPanY) cropPanY = maxPanY;
+    if (cropPanY < -maxPanY) cropPanY = -maxPanY;
+  }
+
+  function applyAvatarCropTransform() {
+    clampAvatarPan();
+    var totalScale = cropBaseScale * cropZoom;
+    avatarCropImg.style.transform =
+      "translate(-50%, -50%) translate(" + cropPanX + "px, " + cropPanY + "px) scale(" + totalScale + ")";
+    avatarZoomSlider.value = String(cropZoom);
+  }
+
+  function openAvatarCropper(file) {
+    var url = URL.createObjectURL(file);
+    var img = new Image();
+    img.onload = function () {
+      URL.revokeObjectURL(url);
+      var w = img.naturalWidth;
+      var h = img.naturalHeight;
+      if (w * h > MAX_PHOTO_PIXELS) {
+        var sc = Math.sqrt(MAX_PHOTO_PIXELS / (w * h));
+        w = Math.floor(w * sc);
+        h = Math.floor(h * sc);
+      }
+      var prepCanvas = document.createElement("canvas");
+      prepCanvas.width = w;
+      prepCanvas.height = h;
+      prepCanvas.getContext("2d").drawImage(img, 0, 0, w, h);
+      var normalizedUrl = prepCanvas.toDataURL("image/jpeg", 0.9);
+
+      cropImgNatW = w;
+      cropImgNatH = h;
+      // Базовый масштаб подгоняет меньшую сторону ровно под диаметр круга (250px)
+      cropBaseScale = CROP_CIRCLE_DIAMETER / Math.min(w, h);
+      cropZoom = 1;
+      cropPanX = 0;
+      cropPanY = 0;
+
+      avatarCropImg.onload = function () {
+        applyAvatarCropTransform();
+        closeModal(modalSettings);
+        openModal(modalAvatarCrop);
+      };
+      avatarCropImg.src = normalizedUrl;
+    };
+    img.onerror = function () {
+      URL.revokeObjectURL(url);
+      alert("Не удалось открыть фото.");
+    };
+    img.src = url;
+  }
+
+  avatarZoomSlider.addEventListener("input", function () {
+    cropZoom = Number(avatarZoomSlider.value || 1);
+    applyAvatarCropTransform();
+  });
+
+  avatarCropStage.addEventListener("touchstart", function (e) {
+    if (e.touches.length === 2) {
+      e.preventDefault();
+      cropDragging = false;
+      cropPinchDist = getTouchDistance(e.touches[0], e.touches[1]);
+      cropPinchStartZoom = cropZoom;
+    } else if (e.touches.length === 1) {
+      cropDragging = true;
+      cropDragStartX = e.touches[0].clientX;
+      cropDragStartY = e.touches[0].clientY;
+      cropDragOrigX = cropPanX;
+      cropDragOrigY = cropPanY;
+    }
+  }, { passive: false });
+
+  avatarCropStage.addEventListener("touchmove", function (e) {
+    if (e.touches.length === 2 && cropPinchDist > 0) {
+      e.preventDefault();
+      var dist = getTouchDistance(e.touches[0], e.touches[1]);
+      var next = cropPinchStartZoom * (dist / cropPinchDist);
+      cropZoom = Math.min(5, Math.max(1, next));
+      applyAvatarCropTransform();
+    } else if (e.touches.length === 1 && cropDragging) {
+      e.preventDefault();
+      cropPanX = cropDragOrigX + (e.touches[0].clientX - cropDragStartX);
+      cropPanY = cropDragOrigY + (e.touches[0].clientY - cropDragStartY);
+      applyAvatarCropTransform();
+    }
+  }, { passive: false });
+
+  avatarCropStage.addEventListener("touchend", function (e) {
+    if (e.touches.length < 2) cropPinchDist = 0;
+    if (e.touches.length === 0) cropDragging = false;
+  });
+
+  avatarCropStage.addEventListener("wheel", function (e) {
+    e.preventDefault();
+    var delta = e.deltaY < 0 ? 0.2 : -0.2;
+    cropZoom = Math.min(5, Math.max(1, cropZoom + delta));
+    applyAvatarCropTransform();
+  }, { passive: false });
+
+  btnPickAvatar.addEventListener("click", function () {
+    avatarPicker.value = "";
+    avatarPicker.click();
+  });
+
+  avatarPicker.addEventListener("change", function (e) {
+    if (e.target.files && e.target.files[0]) {
+      openAvatarCropper(e.target.files[0]);
+    }
+  });
+
+  btnSaveAvatar.addEventListener("click", function () {
+    if (!currentUser || !avatarCropImg.src) return;
+    var outSize = 512;
+    var outCanvas = document.createElement("canvas");
+    outCanvas.width = outSize;
+    outCanvas.height = outSize;
+    var ctx = outCanvas.getContext("2d");
+
+    var totalScale = cropBaseScale * cropZoom;
+    var dispW = cropImgNatW * totalScale;
+    var dispH = cropImgNatH * totalScale;
+
+    // Левый верхний угол изображения относительно центра области кадрирования
+    var imgLeftInStage = CROP_STAGE_SIZE / 2 + cropPanX - dispW / 2;
+    var imgTopInStage = CROP_STAGE_SIZE / 2 + cropPanY - dispH / 2;
+
+    // Границы круга в координатах сцены (отступ 10px со всех сторон при 270x270 и круге 250)
+    var circleLeft = (CROP_STAGE_SIZE - CROP_CIRCLE_DIAMETER) / 2;
+    var circleTop = (CROP_STAGE_SIZE - CROP_CIRCLE_DIAMETER) / 2;
+
+    var srcX = (circleLeft - imgLeftInStage) / totalScale;
+    var srcY = (circleTop - imgTopInStage) / totalScale;
+    var srcSize = CROP_CIRCLE_DIAMETER / totalScale;
+
+    ctx.drawImage(avatarCropImg, srcX, srcY, srcSize, srcSize, 0, 0, outSize, outSize);
+    var croppedDataUrl = outCanvas.toDataURL("image/jpeg", 0.88);
+
+    btnSaveAvatar.disabled = true;
+    fetch(serverUrl + "/api/auth/avatar", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: currentUser, avatar: croppedDataUrl })
+    })
+      .then(function (r) {
+        if (!r.ok) throw new Error("avatar");
+        return r.json();
+      })
+      .then(function () {
+        myAvatar = croppedDataUrl;
+        saveCachedAvatar(currentUser, myAvatar);
+        closeModal(modalAvatarCrop);
+        openSettings();
+      })
+      .catch(function () {
+        alert("Не удалось сохранить фото профиля.");
+      })
+      .finally(function () {
+        btnSaveAvatar.disabled = false;
+      });
+  });
+
+  btnRemoveAvatar.addEventListener("click", function () {
+    if (!currentUser) return;
+    btnRemoveAvatar.disabled = true;
+    fetch(serverUrl + "/api/auth/avatar", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: currentUser, avatar: "" })
+    })
+      .then(function (r) {
+        if (!r.ok) throw new Error("avatar_del");
+        return r.json();
+      })
+      .then(function () {
+        myAvatar = "";
+        saveCachedAvatar(currentUser, "");
+        renderAvatarElement(settingsAvatarPreview, currentUser, "");
+        btnRemoveAvatar.classList.add("hidden");
+      })
+      .catch(function () {
+        alert("Не удалось удалить фото.");
+      })
+      .finally(function () {
+        btnRemoveAvatar.disabled = false;
+      });
+  });
+
+  // ==========================================
+  // Зуминг фото при просмотре
+  // ==========================================
   var zoomScale = 1;
   var panX = 0;
   var panY = 0;
@@ -413,12 +734,8 @@ document.addEventListener("DOMContentLoaded", function () {
     }, { passive: false });
 
     photoStage.addEventListener("touchend", function (e) {
-      if (e.touches.length < 2) {
-        pinchStartDist = 0;
-      }
-      if (e.touches.length === 0) {
-        isDragging = false;
-      }
+      if (e.touches.length < 2) pinchStartDist = 0;
+      if (e.touches.length === 0) isDragging = false;
     });
 
     photoStage.addEventListener("wheel", function (e) {
@@ -433,7 +750,7 @@ document.addEventListener("DOMContentLoaded", function () {
     }, { passive: false });
   }
 
-  // Фильтрация ввода @username (никаких эмодзи и спецсимволов)
+  // Фильтрация ввода @username
   [loginUserInput, regUserInput, newChatUserInput, switchUserInput].forEach(function (inp) {
     if (!inp) return;
     inp.addEventListener("input", function () {
@@ -442,7 +759,6 @@ document.addEventListener("DOMContentLoaded", function () {
     });
   });
 
-  // Сохранённые аккаунты на экране входа
   function renderAuthSavedAccounts() {
     var saved = getSavedAccounts();
     if (!saved.length) {
@@ -467,7 +783,6 @@ document.addEventListener("DOMContentLoaded", function () {
     });
   }
 
-  // Переключение Войти / Зарегистрироваться
   btnTabLogin.addEventListener("click", function () {
     btnTabLogin.classList.add("active");
     btnTabRegister.classList.remove("active");
@@ -484,7 +799,6 @@ document.addEventListener("DOMContentLoaded", function () {
     regMsg.textContent = "";
   });
 
-  // Вход
   formLogin.addEventListener("submit", function (e) {
     e.preventDefault();
     var h = cleanHandle(loginUserInput.value);
@@ -518,6 +832,9 @@ document.addEventListener("DOMContentLoaded", function () {
         }
         loginPassInput.value = "";
         saveAccountSession(res.data.username);
+        if (typeof res.data.avatar === "string") {
+          saveCachedAvatar(res.data.username, res.data.avatar);
+        }
         showMainApp(res.data.username);
       })
       .catch(function () {
@@ -528,7 +845,6 @@ document.addEventListener("DOMContentLoaded", function () {
       });
   });
 
-  // Регистрация
   formRegister.addEventListener("submit", function (e) {
     e.preventDefault();
     var h = cleanHandle(regUserInput.value);
@@ -574,10 +890,14 @@ document.addEventListener("DOMContentLoaded", function () {
 
   function showMainApp(username) {
     currentUser = normalizeAtHandle(username);
+    myAvatar = getCachedAvatar(currentUser);
     saveAccountSession(currentUser);
     chats = getCachedChats(currentUser);
     activeChat = null;
     lastId = 0;
+    lastUpdatedSync = 0;
+    roomMessagesMap = {};
+    clearContextBar();
 
     renderHandleElement(currentUserChip, currentUser);
     authScreen.classList.add("hidden");
@@ -605,8 +925,11 @@ document.addEventListener("DOMContentLoaded", function () {
       loopTimer = null;
     }
     currentUser = "";
+    myAvatar = "";
     activeChat = null;
     chats = [];
+    roomMessagesMap = {};
+    clearContextBar();
     clearAttach();
     closeAllModals();
     mainApp.classList.add("hidden");
@@ -617,13 +940,11 @@ document.addEventListener("DOMContentLoaded", function () {
     renderAuthSavedAccounts();
   }
 
-  // Выйти из текущего аккаунта (оставляя сохранённый список для быстрого выбора)
   btnLogout.addEventListener("click", function () {
     clearActiveAccountSession();
     showAuthScreen();
   });
 
-  // Свап аккаунтов с обязательным вводом пароля
   btnOpenSwitch.addEventListener("click", function () {
     closeModal(modalSettings);
     switchUserInput.value = "";
@@ -688,6 +1009,9 @@ document.addEventListener("DOMContentLoaded", function () {
           return;
         }
         switchPassInput.value = "";
+        if (typeof res.data.avatar === "string") {
+          saveCachedAvatar(res.data.username, res.data.avatar);
+        }
         closeModal(modalSwitchAccount);
         showMainApp(res.data.username);
       })
@@ -699,7 +1023,6 @@ document.addEventListener("DOMContentLoaded", function () {
       });
   });
 
-  // Удаление аккаунта
   btnDeleteAccount.addEventListener("click", function () {
     if (!currentUser) return;
     var victim = currentUser;
@@ -724,6 +1047,7 @@ document.addEventListener("DOMContentLoaded", function () {
         }
         try {
           localStorage.removeItem("tlcgram_chats_" + victim);
+          saveCachedAvatar(victim, "");
         } catch (e) {}
         removeSavedAccount(victim);
         showAuthScreen();
@@ -743,10 +1067,31 @@ document.addEventListener("DOMContentLoaded", function () {
         return r.ok ? r.json() : null;
       })
       .then(function (data) {
-        if (data && Array.isArray(data.chats)) {
+        if (!data) return;
+        if (typeof data.my_avatar === "string") {
+          myAvatar = data.my_avatar;
+          saveCachedAvatar(currentUser, myAvatar);
+        }
+        if (Array.isArray(data.chats)) {
           chats = data.chats;
           saveCachedChats(currentUser, chats);
           renderChats();
+          if (activeChat) {
+            var updatedActive = chats.find(function (c) {
+              return c.room_id === activeChat.room_id;
+            });
+            if (updatedActive) {
+              activeChat = updatedActive;
+              renderAvatarElement(roomAvatar, activeChat.peer, activeChat.peer_avatar);
+              var st = formatLastSeen(activeChat.peer_last_seen, data.server_time);
+              roomPeerStatus.textContent = st;
+              if (st === "в сети") {
+                roomPeerStatus.classList.add("online");
+              } else {
+                roomPeerStatus.classList.remove("online");
+              }
+            }
+          }
         }
       })
       .catch(function () {});
@@ -760,13 +1105,12 @@ document.addEventListener("DOMContentLoaded", function () {
     }
     chats.forEach(function (chat) {
       var isAct = activeChat && activeChat.room_id === chat.room_id;
-      var av = cleanHandle(chat.peer).slice(0, 2) || "@";
       var row = document.createElement("div");
       row.className = "chat-row" + (isAct ? " active" : "");
 
       var avatarEl = document.createElement("div");
       avatarEl.className = "m3-avatar";
-      avatarEl.textContent = av;
+      renderAvatarElement(avatarEl, chat.peer, chat.peer_avatar);
 
       var textBox = document.createElement("div");
       textBox.className = "chat-row-text";
@@ -777,7 +1121,9 @@ document.addEventListener("DOMContentLoaded", function () {
 
       var subEl = document.createElement("div");
       subEl.className = "chat-row-sub";
-      subEl.textContent = "Нажмите, чтобы открыть";
+      subEl.textContent = chat.peer_last_seen
+        ? formatLastSeen(chat.peer_last_seen, chat.server_time || Date.now())
+        : "Нажмите, чтобы открыть";
 
       textBox.appendChild(nameEl);
       textBox.appendChild(subEl);
@@ -794,6 +1140,10 @@ document.addEventListener("DOMContentLoaded", function () {
   function openRoom(chat) {
     activeChat = chat;
     lastId = 0;
+    lastUpdatedSync = 0;
+    peerReadUpTo = Number(chat.peer_read_up_to || 0);
+    roomMessagesMap = {};
+    clearContextBar();
     clearAttach();
     messagesList.innerHTML = "";
 
@@ -801,9 +1151,10 @@ document.addEventListener("DOMContentLoaded", function () {
     chatPlaceholder.classList.add("hidden");
     chatRoom.classList.remove("hidden");
 
-    roomAvatar.textContent = cleanHandle(chat.peer).slice(0, 2) || "@";
+    renderAvatarElement(roomAvatar, chat.peer, chat.peer_avatar);
     renderHandleElement(roomPeerName, chat.peer);
     roomPeerStatus.textContent = "Загрузка...";
+    roomPeerStatus.classList.remove("online");
     renderChats();
     pollMessages(true);
   }
@@ -811,6 +1162,8 @@ document.addEventListener("DOMContentLoaded", function () {
   document.getElementById("btn-back").addEventListener("click", function () {
     mainApp.classList.remove("in-room");
     activeChat = null;
+    roomMessagesMap = {};
+    clearContextBar();
     clearAttach();
     chatRoom.classList.add("hidden");
     chatPlaceholder.classList.remove("hidden");
@@ -819,22 +1172,49 @@ document.addEventListener("DOMContentLoaded", function () {
 
   function pollMessages(forceScroll) {
     if (!activeChat) return;
+    var roomId = activeChat.room_id;
     var nearBottom = messagesList.scrollHeight - messagesList.scrollTop - messagesList.clientHeight < 120;
+    var isVisible = document.visibilityState !== "hidden";
 
-    fetch(serverUrl + "/api/messages?room_id=" + encodeURIComponent(activeChat.room_id) + "&after_id=" + lastId)
+    var url =
+      serverUrl +
+      "/api/messages?room_id=" + encodeURIComponent(roomId) +
+      "&after_id=" + lastId +
+      "&updated_after=" + lastUpdatedSync +
+      "&reader=" + encodeURIComponent(currentUser) +
+      "&read_up_to=" + (isVisible ? lastId : 0);
+
+    fetch(url)
       .then(function (r) {
         if (!r.ok) throw new Error("net");
         return r.json();
       })
       .then(function (data) {
-        roomPeerStatus.textContent = "В сети";
+        if (!activeChat || activeChat.room_id !== roomId) return;
+
+        if (typeof data.peer_last_seen === "number") {
+          var st = formatLastSeen(data.peer_last_seen, data.server_time);
+          roomPeerStatus.textContent = st;
+          if (st === "в сети") {
+            roomPeerStatus.classList.add("online");
+          } else {
+            roomPeerStatus.classList.remove("online");
+          }
+        } else {
+          roomPeerStatus.textContent = "в сети";
+          roomPeerStatus.classList.add("online");
+        }
+
+        // Новые сообщения
         var rows = (data && data.messages) || [];
         rows.forEach(function (row) {
           if (row.id <= lastId) return;
           lastId = row.id;
           try {
-            var msg = decryptMessage(row.payload, activeChat.room_id);
-            renderBubble(msg);
+            var msg = decryptMessage(row.payload, roomId);
+            msg.id = row.id;
+            roomMessagesMap[row.id] = msg;
+            renderOrUpdateBubble(msg, false);
           } catch (e) {
             var errDiv = document.createElement("div");
             errDiv.className = "msg-bubble err";
@@ -842,25 +1222,192 @@ document.addEventListener("DOMContentLoaded", function () {
             messagesList.appendChild(errDiv);
           }
         });
+
+        // Обновлённые (отредактированные) сообщения
+        var updatedRows = (data && data.updated) || [];
+        updatedRows.forEach(function (row) {
+          if (row.updated_at && row.updated_at > lastUpdatedSync) {
+            lastUpdatedSync = row.updated_at;
+          }
+          try {
+            var uMsg = decryptMessage(row.payload, roomId);
+            uMsg.id = row.id;
+            roomMessagesMap[row.id] = uMsg;
+            renderOrUpdateBubble(uMsg, true);
+          } catch (e) {}
+        });
+
+        // Бесследное удаление сообщений, удалённых собеседником или нами
+        if (Array.isArray(data.all_ids)) {
+          var existingSet = {};
+          data.all_ids.forEach(function (id) {
+            existingSet[String(id)] = true;
+          });
+          messagesList.querySelectorAll(".msg-bubble[data-msg-id]").forEach(function (el) {
+            var mid = el.getAttribute("data-msg-id");
+            if (!existingSet[mid]) {
+              delete roomMessagesMap[Number(mid)];
+              el.remove();
+            }
+          });
+        }
+
+        // Обновление статуса прочтения (1 галочка -> 2 галочки)
+        if (typeof data.peer_read_up_to === "number") {
+          peerReadUpTo = data.peer_read_up_to;
+        }
+        updateAllCheckmarks();
+
+        // Если окно открыто и пришли новые сообщения — сразу отметим их прочитанными на сервере
+        if (isVisible && rows.length > 0) {
+          fetch(
+            serverUrl +
+              "/api/messages?room_id=" + encodeURIComponent(roomId) +
+              "&after_id=" + lastId +
+              "&updated_after=" + lastUpdatedSync +
+              "&reader=" + encodeURIComponent(currentUser) +
+              "&read_up_to=" + lastId
+          ).catch(function () {});
+        }
+
         if (forceScroll || nearBottom) {
           messagesList.scrollTop = messagesList.scrollHeight;
         }
       })
       .catch(function () {
         roomPeerStatus.textContent = "Нет связи с сервером";
+        roomPeerStatus.classList.remove("online");
       });
   }
 
-  function renderBubble(msg) {
-    var bubble = document.createElement("div");
-    bubble.className = "msg-bubble " + (msg.sender === currentUser ? "out" : "in");
+  function getSingleCheckSvg() {
+    return (
+      '<svg viewBox="0 0 18 18" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
+      '<polyline points="3.5 9.5 7.2 13.2 14.5 5.5"></polyline>' +
+      "</svg>"
+    );
+  }
 
+  function getDoubleCheckSvg() {
+    return (
+      '<svg viewBox="0 0 22 18" width="17" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
+      '<polyline points="2 9.5 5.7 13.2 13 5.5"></polyline>' +
+      '<polyline points="7.5 9.5 11.2 13.2 18.5 5.5"></polyline>' +
+      "</svg>"
+    );
+  }
+
+  function updateAllCheckmarks() {
+    messagesList.querySelectorAll(".msg-bubble.out[data-msg-id]").forEach(function (el) {
+      var mid = Number(el.getAttribute("data-msg-id") || 0);
+      var chk = el.querySelector(".msg-checks");
+      if (!chk) return;
+      var isRead = mid > 0 && mid <= peerReadUpTo;
+      var nextState = isRead ? "read" : "sent";
+      if (chk.getAttribute("data-state") !== nextState) {
+        chk.setAttribute("data-state", nextState);
+        chk.innerHTML = isRead ? getDoubleCheckSvg() : getSingleCheckSvg();
+      }
+    });
+  }
+
+  function attachLongPressToBubble(bubble, msgId) {
+    var timer = null;
+    var startX = 0;
+    var startY = 0;
+
+    function clearHold() {
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      bubble.classList.remove("holding");
+    }
+
+    bubble.addEventListener("touchstart", function (e) {
+      if (e.touches.length !== 1) return;
+      startX = e.touches[0].clientX;
+      startY = e.touches[0].clientY;
+      bubble.classList.add("holding");
+      timer = setTimeout(function () {
+        timer = null;
+        bubble.classList.remove("holding");
+        var freshMsg = roomMessagesMap[msgId];
+        if (freshMsg) {
+          openMessageContextMenu(freshMsg);
+        }
+      }, 420);
+    }, { passive: true });
+
+    bubble.addEventListener("touchmove", function (e) {
+      if (!timer || !e.touches.length) return;
+      var dx = Math.abs(e.touches[0].clientX - startX);
+      var dy = Math.abs(e.touches[0].clientY - startY);
+      if (dx > 10 || dy > 10) {
+        clearHold();
+      }
+    }, { passive: true });
+
+    bubble.addEventListener("touchend", clearHold);
+    bubble.addEventListener("touchcancel", clearHold);
+
+    bubble.addEventListener("contextmenu", function (e) {
+      e.preventDefault();
+      clearHold();
+      var freshMsg = roomMessagesMap[msgId];
+      if (freshMsg) {
+        openMessageContextMenu(freshMsg);
+      }
+    });
+  }
+
+  function renderOrUpdateBubble(msg, isUpdate) {
+    var existing = messagesList.querySelector('.msg-bubble[data-msg-id="' + msg.id + '"]');
+    var bubble = existing || document.createElement("div");
+    bubble.className = "msg-bubble " + (msg.sender === currentUser ? "out" : "in");
+    bubble.setAttribute("data-msg-id", String(msg.id));
+    bubble.innerHTML = "";
+
+    // Если сообщение переслано — показываем автора
+    if (msg.forwardedFrom) {
+      var fwd = document.createElement("div");
+      fwd.className = "msg-fwd-head";
+      fwd.innerHTML =
+        '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">' +
+        '<polyline points="15 17 20 12 15 7"></polyline>' +
+        '<path d="M4 18v-2a4 4 0 0 1 4-4h12"></path>' +
+        "</svg>" +
+        "<span>Переслано от " + escapeText(msg.forwardedFrom) + "</span>";
+      bubble.appendChild(fwd);
+    }
+
+    // Если сообщение является ответом — цитата как в Telegram
+    if (msg.replyTo && msg.replyTo.sender) {
+      var rep = document.createElement("div");
+      rep.className = "msg-reply-box";
+      var repAuthor = document.createElement("div");
+      repAuthor.className = "msg-reply-author";
+      repAuthor.textContent = msg.replyTo.sender;
+      var repText = document.createElement("div");
+      repText.className = "msg-reply-text";
+      repText.textContent = msg.replyTo.text || "Сообщение";
+      rep.appendChild(repAuthor);
+      rep.appendChild(repText);
+      rep.addEventListener("click", function (e) {
+        e.stopPropagation();
+        scrollToMessage(msg.replyTo.id);
+      });
+      bubble.appendChild(rep);
+    }
+
+    // Вложение (фото или файл)
     if (msg.attachment) {
       if (msg.attachment.kind === "image") {
         var img = document.createElement("img");
         img.className = "msg-img";
         img.src = msg.attachment.dataUrl;
-        img.addEventListener("click", function () {
+        img.addEventListener("click", function (e) {
+          e.stopPropagation();
           resetPhotoTransform();
           photoPreviewImg.src = msg.attachment.dataUrl;
           photoTitle.textContent = (msg.attachment.name || "Фото") + " (" + formatSize(msg.attachment.size) + ")";
@@ -879,7 +1426,8 @@ document.addEventListener("DOMContentLoaded", function () {
           '<div class="file-title">' + escapeText(msg.attachment.name) + "</div>" +
           '<div class="file-size">' + formatSize(msg.attachment.size) + "</div>" +
           "</div>";
-        fBox.addEventListener("click", function () {
+        fBox.addEventListener("click", function (e) {
+          e.stopPropagation();
           triggerDownload(msg.attachment.dataUrl, msg.attachment.name || "file");
         });
         bubble.appendChild(fBox);
@@ -892,15 +1440,247 @@ document.addEventListener("DOMContentLoaded", function () {
       bubble.appendChild(p);
     }
 
-    var tm = document.createElement("div");
-    tm.className = "msg-time";
-    tm.textContent = msg.time || "";
-    bubble.appendChild(tm);
+    // Нижняя строка: карандашик (если отредактировано) + время + галочки прочтения
+    var metaRow = document.createElement("div");
+    metaRow.className = "msg-meta-row";
 
-    messagesList.appendChild(bubble);
+    if (msg.edited) {
+      var edSpan = document.createElement("span");
+      edSpan.className = "msg-edited-icon";
+      edSpan.title = "Изменено";
+      edSpan.innerHTML =
+        '<svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">' +
+        '<path d="M12 20h9"></path>' +
+        '<path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path>' +
+        "</svg>";
+      metaRow.appendChild(edSpan);
+    }
+
+    var tm = document.createElement("span");
+    tm.textContent = msg.time || "";
+    metaRow.appendChild(tm);
+
+    if (msg.sender === currentUser) {
+      var chk = document.createElement("span");
+      chk.className = "msg-checks";
+      var isRead = msg.id > 0 && msg.id <= peerReadUpTo;
+      chk.setAttribute("data-state", isRead ? "read" : "sent");
+      chk.innerHTML = isRead ? getDoubleCheckSvg() : getSingleCheckSvg();
+      metaRow.appendChild(chk);
+    }
+
+    bubble.appendChild(metaRow);
+
+    if (!existing) {
+      attachLongPressToBubble(bubble, msg.id);
+      messagesList.appendChild(bubble);
+    } else if (isUpdate) {
+      bubble.classList.add("flash-highlight");
+      setTimeout(function () {
+        bubble.classList.remove("flash-highlight");
+      }, 650);
+    }
   }
 
-  // Меню скрепки: Камера / Галерея / Файл
+  function scrollToMessage(targetId) {
+    if (!targetId) return;
+    var el = messagesList.querySelector('.msg-bubble[data-msg-id="' + targetId + '"]');
+    if (!el) return;
+    el.scrollIntoView({ behavior: "smooth", block: "center" });
+    el.classList.add("flash-highlight");
+    setTimeout(function () {
+      el.classList.remove("flash-highlight");
+    }, 900);
+  }
+
+  // ==========================================
+  // Контекстное меню сообщения (Ответить / Переслать / Редактировать / Удалить)
+  // ==========================================
+  function openMessageContextMenu(msg) {
+    contextTargetMsg = msg;
+    var isOwn = msg.sender === currentUser;
+    if (isOwn) {
+      ctxBtnEdit.classList.remove("hidden");
+    } else {
+      ctxBtnEdit.classList.add("hidden");
+    }
+    msgCtxBackdrop.classList.add("open");
+  }
+
+  function closeContextMenu() {
+    msgCtxBackdrop.classList.remove("open");
+    contextTargetMsg = null;
+  }
+
+  msgCtxBackdrop.addEventListener("click", function (e) {
+    if (e.target === msgCtxBackdrop) {
+      closeContextMenu();
+    }
+  });
+
+  function setReplyMode(msg) {
+    editTarget = null;
+    replyTarget = {
+      id: msg.id,
+      sender: msg.sender,
+      text: msg.text || (msg.attachment ? (msg.attachment.kind === "image" ? "Фото" : msg.attachment.name) : "Сообщение")
+    };
+    contextBarTitle.textContent = "Ответ для " + replyTarget.sender;
+    contextBarSub.textContent = replyTarget.text;
+    contextBar.classList.remove("hidden");
+    msgInput.focus();
+  }
+
+  function setEditMode(msg) {
+    replyTarget = null;
+    clearAttach();
+    editTarget = msg;
+    contextBarTitle.textContent = "Редактирование сообщения";
+    contextBarSub.textContent = msg.text || (msg.attachment ? msg.attachment.name : "");
+    contextBar.classList.remove("hidden");
+    msgInput.value = msg.text || "";
+    msgInput.focus();
+  }
+
+  function clearContextBar() {
+    replyTarget = null;
+    editTarget = null;
+    contextBar.classList.add("hidden");
+    contextBarSub.textContent = "";
+  }
+
+  btnCancelContext.addEventListener("click", function () {
+    var wasEditing = !!editTarget;
+    clearContextBar();
+    if (wasEditing) {
+      msgInput.value = "";
+    }
+  });
+
+  ctxBtnReply.addEventListener("click", function () {
+    var m = contextTargetMsg;
+    closeContextMenu();
+    if (m) setReplyMode(m);
+  });
+
+  ctxBtnEdit.addEventListener("click", function () {
+    var m = contextTargetMsg;
+    closeContextMenu();
+    if (m && m.sender === currentUser) setEditMode(m);
+  });
+
+  ctxBtnDelete.addEventListener("click", function () {
+    var m = contextTargetMsg;
+    closeContextMenu();
+    if (!m || !activeChat) return;
+    var roomId = activeChat.room_id;
+    var msgId = m.id;
+
+    fetch(
+      serverUrl +
+        "/api/messages?room_id=" + encodeURIComponent(roomId) +
+        "&msg_id=" + encodeURIComponent(msgId),
+      { method: "DELETE" }
+    )
+      .then(function (r) {
+        if (!r.ok) throw new Error("del_msg");
+        return r.json();
+      })
+      .then(function () {
+        delete roomMessagesMap[msgId];
+        var el = messagesList.querySelector('.msg-bubble[data-msg-id="' + msgId + '"]');
+        if (el) el.remove();
+        if (editTarget && editTarget.id === msgId) {
+          clearContextBar();
+          msgInput.value = "";
+        }
+        if (replyTarget && replyTarget.id === msgId) {
+          clearContextBar();
+        }
+      })
+      .catch(function () {
+        alert("Не удалось удалить сообщение.");
+      });
+  });
+
+  ctxBtnForward.addEventListener("click", function () {
+    var m = contextTargetMsg;
+    closeContextMenu();
+    if (!m) return;
+    forwardTargetMsg = m;
+    openForwardModal();
+  });
+
+  function openForwardModal() {
+    forwardChatsList.innerHTML = "";
+    if (!chats.length) {
+      forwardChatsList.innerHTML = '<div class="empty-chats">Нет доступных чатов</div>';
+      openModal(modalForward);
+      return;
+    }
+    chats.forEach(function (chat) {
+      var row = document.createElement("div");
+      row.className = "chat-row";
+
+      var avatarEl = document.createElement("div");
+      avatarEl.className = "m3-avatar";
+      renderAvatarElement(avatarEl, chat.peer, chat.peer_avatar);
+
+      var textBox = document.createElement("div");
+      textBox.className = "chat-row-text";
+
+      var nameEl = document.createElement("div");
+      nameEl.className = "chat-row-name";
+      renderHandleElement(nameEl, chat.peer);
+
+      textBox.appendChild(nameEl);
+      row.appendChild(avatarEl);
+      row.appendChild(textBox);
+
+      row.addEventListener("click", function () {
+        executeForwardToChat(chat);
+      });
+      forwardChatsList.appendChild(row);
+    });
+    openModal(modalForward);
+  }
+
+  function executeForwardToChat(targetChat) {
+    if (!forwardTargetMsg || !targetChat) return;
+    var orig = forwardTargetMsg;
+    forwardTargetMsg = null;
+    closeModal(modalForward);
+
+    var author = orig.forwardedFrom || orig.sender;
+    var payload = encryptMessage({
+      sender: currentUser,
+      text: orig.text || "",
+      time: new Date().toTimeString().slice(0, 5),
+      forwardedFrom: author,
+      attachment: orig.attachment || null
+    }, targetChat.room_id);
+
+    fetch(serverUrl + "/api/messages", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        room_id: targetChat.room_id,
+        payload: payload,
+        created_at: Date.now()
+      })
+    })
+      .then(function (r) {
+        if (!r.ok) throw new Error("fwd");
+        openRoom(targetChat);
+      })
+      .catch(function () {
+        alert("Не удалось переслать сообщение.");
+      });
+  }
+
+  // ==========================================
+  // Меню скрепки: Камера / Галерея / Файл (центральная папка)
+  // ==========================================
   var btnPickFile = document.getElementById("btn-pick-file");
   var btnPickCamera = document.getElementById("btn-pick-camera");
   var btnPickGallery = document.getElementById("btn-pick-gallery");
@@ -935,8 +1715,31 @@ document.addEventListener("DOMContentLoaded", function () {
 
   btnPickDoc.addEventListener("click", function () {
     closeAttachMenu();
-    filePicker.value = "";
-    filePicker.click();
+    // Пробуем открыть центральную папку документов (в обход Загрузок) через File System Access API
+    if (typeof window.showOpenFilePicker === "function") {
+      window.showOpenFilePicker({
+        multiple: false,
+        startIn: "documents"
+      })
+        .then(function (handles) {
+          if (handles && handles[0]) {
+            return handles[0].getFile();
+          }
+          return null;
+        })
+        .then(function (file) {
+          if (file) handleFile(file);
+        })
+        .catch(function (err) {
+          // Если пользователь сам нажал «Отмена» — ничего не делаем, иначе fallback на input
+          if (err && err.name === "AbortError") return;
+          filePicker.value = "";
+          filePicker.click();
+        });
+    } else {
+      filePicker.value = "";
+      filePicker.click();
+    }
   });
 
   [cameraPicker, galleryPicker, filePicker].forEach(function (inp) {
@@ -1075,12 +1878,62 @@ document.addEventListener("DOMContentLoaded", function () {
 
   document.getElementById("btn-clear-attach").addEventListener("click", clearAttach);
 
+  // Отправка нового сообщения ИЛИ сохранение редактирования
   composerForm.addEventListener("submit", function (e) {
     e.preventDefault();
     if (sending || !activeChat) return;
     var txt = msgInput.value.trim();
-    if (!txt && !pendingFile) return;
 
+    // Режим редактирования существующего сообщения
+    if (editTarget) {
+      if (!txt && !editTarget.attachment) return;
+      sending = true;
+      btnSend.disabled = true;
+
+      var targetToEdit = editTarget;
+      var updatedObj = {
+        sender: targetToEdit.sender,
+        text: txt,
+        time: targetToEdit.time,
+        edited: true,
+        replyTo: targetToEdit.replyTo || null,
+        forwardedFrom: targetToEdit.forwardedFrom || null,
+        attachment: targetToEdit.attachment || null
+      };
+      var encryptedEdited = encryptMessage(updatedObj, activeChat.room_id);
+
+      fetch(serverUrl + "/api/messages/edit", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          room_id: activeChat.room_id,
+          msg_id: targetToEdit.id,
+          payload: encryptedEdited
+        })
+      })
+        .then(function (r) {
+          if (!r.ok) throw new Error("edit");
+          return r.json();
+        })
+        .then(function () {
+          updatedObj.id = targetToEdit.id;
+          roomMessagesMap[targetToEdit.id] = updatedObj;
+          renderOrUpdateBubble(updatedObj, true);
+          msgInput.value = "";
+          clearContextBar();
+        })
+        .catch(function () {
+          alert("Не удалось отредактировать сообщение.");
+        })
+        .finally(function () {
+          sending = false;
+          btnSend.disabled = false;
+        });
+      return;
+    }
+
+    // Обычная отправка (с учётом ответа replyTarget)
+    if (!txt && !pendingFile) return;
     sending = true;
     btnSend.disabled = true;
 
@@ -1088,6 +1941,11 @@ document.addEventListener("DOMContentLoaded", function () {
       sender: currentUser,
       text: txt,
       time: new Date().toTimeString().slice(0, 5),
+      replyTo: replyTarget ? {
+        id: replyTarget.id,
+        sender: replyTarget.sender,
+        text: replyTarget.text
+      } : null,
       attachment: pendingFile ? {
         kind: pendingFile.kind,
         name: pendingFile.name,
@@ -1109,6 +1967,7 @@ document.addEventListener("DOMContentLoaded", function () {
         if (!r.ok) throw new Error("send");
         msgInput.value = "";
         clearAttach();
+        clearContextBar();
         pollMessages(true);
       })
       .catch(function () {
@@ -1124,13 +1983,19 @@ document.addEventListener("DOMContentLoaded", function () {
   function openSettings() {
     settingsMsg.textContent = "";
     if (currentUser) {
-      settingsUserBox.classList.remove("hidden");
+      settingsProfileCard.classList.remove("hidden");
+      renderAvatarElement(settingsAvatarPreview, currentUser, myAvatar);
       renderHandleElement(settingsUserVal, currentUser);
+      if (myAvatar) {
+        btnRemoveAvatar.classList.remove("hidden");
+      } else {
+        btnRemoveAvatar.classList.add("hidden");
+      }
       btnOpenSwitch.classList.remove("hidden");
       btnLogout.classList.remove("hidden");
       btnDeleteAccount.classList.remove("hidden");
     } else {
-      settingsUserBox.classList.add("hidden");
+      settingsProfileCard.classList.add("hidden");
       btnOpenSwitch.classList.add("hidden");
       btnLogout.classList.add("hidden");
       btnDeleteAccount.classList.add("hidden");
@@ -1243,6 +2108,8 @@ document.addEventListener("DOMContentLoaded", function () {
         saveCachedChats(currentUser, chats);
         activeChat = null;
         lastId = 0;
+        roomMessagesMap = {};
+        clearContextBar();
         clearAttach();
         messagesList.innerHTML = "";
         mainApp.classList.remove("in-room");
@@ -1265,7 +2132,6 @@ document.addEventListener("DOMContentLoaded", function () {
     });
   });
 
-  // Закрытие модалки по клику на затемнённый фон
   document.querySelectorAll(".m3-backdrop").forEach(function (backdrop) {
     backdrop.addEventListener("click", function (e) {
       if (e.target === backdrop) {
@@ -1286,7 +2152,6 @@ document.addEventListener("DOMContentLoaded", function () {
     document.body.removeChild(a);
   }
 
-  // Старт: если браузер помнит активный аккаунт — сразу заходим в него
   var rememberedUser = getActiveAccount();
   if (rememberedUser) {
     showMainApp(rememberedUser);
