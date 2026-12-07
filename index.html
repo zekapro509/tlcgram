@@ -50,4 +50,99 @@
       </div>
 
       <div id="active-chat" class="active-chat hidden">
-        <header class="chat
+        <header class="chat-header">
+          <div class="peer-details">
+            <div id="room-avatar" class="avatar">#</div>
+            <div>
+              <div class="peer-title-row">
+                <h3 id="room-title">Комната</h3>
+                <span id="room-id-badge" class="fingerprint">ID: —</span>
+              </div>
+              <span id="room-subtitle" class="peer-status">Подключение...</span>
+            </div>
+          </div>
+          <div class="chat-actions">
+            <button id="share-room-btn" class="secondary-btn" title="Скопировать данные для входа">🔗 Данные чата</button>
+            <button id="clear-chat-btn" class="danger-btn" title="Очистить историю на сервере">🗑️</button>
+          </div>
+        </header>
+
+        <div id="messages-container" class="messages-container"></div>
+
+        <!-- Превью прикреплённого фото или файла -->
+        <div id="attachment-preview" class="attachment-preview hidden">
+          <div id="attachment-preview-content" class="attachment-preview-content"></div>
+          <button type="button" id="remove-attachment-btn" class="icon-btn" title="Убрать вложение">✖</button>
+        </div>
+
+        <form id="message-form" class="message-form">
+          <input type="file" id="file-input" class="hidden" />
+          <button type="button" id="attach-btn" class="attach-btn" title="Прикрепить фото (до 12 МП) или файл (до 10 МБ)">📎</button>
+          <input
+            type="text"
+            id="message-input"
+            placeholder="Написать сообщение..."
+            autocomplete="off"
+          />
+          <button type="submit" id="send-btn" class="send-btn">➤</button>
+        </form>
+      </div>
+    </main>
+  </div>
+
+  <!-- Модальное окно: Адрес сервера -->
+  <div id="server-modal" class="modal hidden">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h3>Адрес сервера (Galaxy J1 Mini)</h3>
+        <button class="icon-btn close-modal">✖</button>
+      </div>
+      <p class="step-desc">Укажи адрес, по которому запущен <b>server.py</b>:</p>
+      <input type="text" id="server-url-input" class="text-input" placeholder="http://192.168.1.50:8080" />
+      <button id="save-server-btn" class="primary-btn full-width">Сохранить и проверить</button>
+      <div id="server-modal-status" class="modal-status"></div>
+    </div>
+  </div>
+
+  <!-- Модальное окно: Комната -->
+  <div id="room-modal" class="modal hidden">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h3>Создать или войти в чат</h3>
+        <button class="icon-btn close-modal">✖</button>
+      </div>
+
+      <p class="step-desc"><b>Название чата</b> (для твоего списка):</p>
+      <input type="text" id="room-name-input" class="text-input" placeholder="Например: Основной чат" />
+
+      <p class="step-desc"><b>ID комнаты</b> (общий для участников чата):</p>
+      <div class="code-row">
+        <input type="text" id="room-id-input" class="text-input" placeholder="Например: room-1" />
+        <button id="gen-room-id-btn" class="secondary-btn" type="button">Случайный</button>
+      </div>
+
+      <p class="step-desc"><b>Секретный ключ</b> (шифрует сообщения и файлы перед отправкой на сервер):</p>
+      <input type="password" id="room-secret-input" class="text-input" placeholder="Введи секретный пароль комнаты" />
+
+      <button id="join-room-btn" class="primary-btn full-width">Открыть чат</button>
+      <div id="room-modal-status" class="modal-status"></div>
+    </div>
+  </div>
+
+  <!-- Просмотр фото в полный размер -->
+  <div id="lightbox-modal" class="modal hidden">
+    <div class="lightbox-box">
+      <div class="lightbox-top">
+        <span id="lightbox-caption">Фото</span>
+        <div class="lightbox-actions">
+          <button id="lightbox-download-btn" class="secondary-btn">Скачать</button>
+          <button class="icon-btn close-modal">✖</button>
+        </div>
+      </div>
+      <img id="lightbox-img" src="" alt="Фото" />
+    </div>
+  </div>
+
+  <script src="script.js"></script>
+</body>
+</html>
