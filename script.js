@@ -43,9 +43,24 @@ document.addEventListener("DOMContentLoaded", function () {
   var isReserved = function (r) { var h = cleanHandle(r); return h.indexOf("channel") === 0 || h.indexOf("group") === 0; };
 
   function api(path, opts) {
-    return fetch(serverUrl + path, opts).then(function (r) {
+    opts = opts || {};
+    var headers = Object.assign({}, opts.headers || {});
+    var tok = getSessionToken(currentUser);
+    if (tok && !headers["Authorization"]) {
+      headers["Authorization"] = "Bearer " + tok;
+    }
+    var reqOpts = Object.assign({}, opts, { headers: headers });
+    return fetch(serverUrl + path, reqOpts).then(function (r) {
       return r.json().catch(function () { return {}; }).then(function (d) {
-        return { ok: r.ok, data: d };
+        if (r.status === 401 && currentUser && path.indexOf("/api/auth/") !== 0) {
+          var expiredUser = currentUser;
+          localStorage.removeItem("tlcgram_active_user");
+          localStorage.removeItem("tlcgram_token_" + expiredUser);
+          showAuthScreen();
+          $("login-user").value = cleanHandle(expiredUser);
+          $("login-msg").textContent = "Подтвердите пароль для расшифровки ключей";
+        }
+        return { ok: r.ok, status: r.status, data: d };
       });
     });
   }
@@ -61,33 +76,612 @@ document.addEventListener("DOMContentLoaded", function () {
   function getSavedAccounts() {
     try { return JSON.parse(localStorage.getItem("tlcgram_saved_accounts") || "[]").map(normAt).filter(Boolean); } catch (e) { return []; }
   }
-  function saveSession(u) {
+  function getSessionToken(u) {
+    var n = normAt(u);
+    return n ? (localStorage.getItem("tlcgram_token_" + n) || "") : "";
+  }
+  function saveSession(u, token) {
     var n = normAt(u);
     if (!n) return;
     localStorage.setItem("tlcgram_active_user", n);
+    if (token) localStorage.setItem("tlcgram_token_" + n, token);
     var l = getSavedAccounts();
     if (l.indexOf(n) === -1) { l.push(n); localStorage.setItem("tlcgram_saved_accounts", JSON.stringify(l)); }
   }
 
-  // E2E шифрование комнаты
-  function deriveKey(roomId) {
+  // =========================================================================
+  // E2E ШИФРОВАНИЕ: X25519 (RFC 7748) + HKDF-SHA256 + ChaCha20-Poly1305 (RFC 8439)
+  // =========================================================================
+  var textEnc = new TextEncoder();
+  var textDec = new TextDecoder();
+
+  function randBytes(n) {
+    var b = new Uint8Array(n);
+    if (window.crypto && crypto.getRandomValues) {
+      crypto.getRandomValues(b);
+    } else {
+      for (var i = 0; i < n; i++) b[i] = Math.floor(Math.random() * 256);
+    }
+    return b;
+  }
+
+  function toB64(arr) {
+    var s = "";
+    for (var i = 0; i < arr.length; i += 4096) {
+      s += String.fromCharCode.apply(null, arr.subarray(i, i + 4096));
+    }
+    return btoa(s);
+  }
+
+  function fromB64(str) {
+    var bin = atob(String(str || ""));
+    var out = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+
+  function concatBytes(a, b) {
+    var out = new Uint8Array(a.length + b.length);
+    out.set(a, 0);
+    out.set(b, a.length);
+    return out;
+  }
+
+  // SHA-256
+  var SHA256_K = new Uint32Array([
+    0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
+    0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
+    0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,
+    0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,
+    0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,
+    0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
+    0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
+    0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2
+  ]);
+
+  function sha256(msg) {
+    var len = msg.length;
+    var bitLen = len * 8;
+    var padLen = ((len + 8) >> 6) * 64 + 64;
+    var buf = new Uint8Array(padLen);
+    buf.set(msg);
+    buf[len] = 0x80;
+    var dv = new DataView(buf.buffer);
+    dv.setUint32(padLen - 8, Math.floor(bitLen / 0x100000000), false);
+    dv.setUint32(padLen - 4, bitLen >>> 0, false);
+
+    var h0 = 0x6a09e667, h1 = 0xbb67ae85, h2 = 0x3c6ef372, h3 = 0xa54ff53a;
+    var h4 = 0x510e527f, h5 = 0x9b05688c, h6 = 0x1f83d9ab, h7 = 0x5be0cd19;
+    var w = new Uint32Array(64);
+    var rotr = function (x, n) { return (x >>> n) | (x << (32 - n)); };
+
+    for (var off = 0; off < padLen; off += 64) {
+      for (var i = 0; i < 16; i++) w[i] = dv.getUint32(off + i * 4, false);
+      for (var j = 16; j < 64; j++) {
+        var s0 = rotr(w[j - 15], 7) ^ rotr(w[j - 15], 18) ^ (w[j - 15] >>> 3);
+        var s1 = rotr(w[j - 2], 17) ^ rotr(w[j - 2], 19) ^ (w[j - 2] >>> 10);
+        w[j] = (w[j - 16] + s0 + w[j - 7] + s1) >>> 0;
+      }
+      var a = h0, b = h1, c = h2, d = h3, e = h4, f = h5, g = h6, h = h7;
+      for (var k = 0; k < 64; k++) {
+        var S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+        var ch = (e & f) ^ (~e & g);
+        var t1 = (h + S1 + ch + SHA256_K[k] + w[k]) >>> 0;
+        var S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+        var maj = (a & b) ^ (a & c) ^ (b & c);
+        var t2 = (S0 + maj) >>> 0;
+        h = g; g = f; f = e; e = (d + t1) >>> 0;
+        d = c; c = b; b = a; a = (t1 + t2) >>> 0;
+      }
+      h0 = (h0 + a) >>> 0; h1 = (h1 + b) >>> 0; h2 = (h2 + c) >>> 0; h3 = (h3 + d) >>> 0;
+      h4 = (h4 + e) >>> 0; h5 = (h5 + f) >>> 0; h6 = (h6 + g) >>> 0; h7 = (h7 + h) >>> 0;
+    }
+    var out = new Uint8Array(32);
+    var odv = new DataView(out.buffer);
+    [h0, h1, h2, h3, h4, h5, h6, h7].forEach(function (v, idx) { odv.setUint32(idx * 4, v, false); });
+    return out;
+  }
+
+  function hmacSha256(key, data) {
+    var k = key.length > 64 ? sha256(key) : key;
+    var ipad = new Uint8Array(64), opad = new Uint8Array(64);
+    for (var i = 0; i < 64; i++) {
+      var b = i < k.length ? k[i] : 0;
+      ipad[i] = b ^ 0x36;
+      opad[i] = b ^ 0x5c;
+    }
+    var inner = new Uint8Array(64 + data.length);
+    inner.set(ipad);
+    inner.set(data, 64);
+    var h1 = sha256(inner);
+    var outer = new Uint8Array(96);
+    outer.set(opad);
+    outer.set(h1, 64);
+    return sha256(outer);
+  }
+
+  function hkdfSha256(ikm, salt, info, len) {
+    var prk = hmacSha256(salt && salt.length ? salt : new Uint8Array(32), ikm);
+    var out = new Uint8Array(len);
+    var prev = new Uint8Array(0), offset = 0, counter = 1;
+    while (offset < len) {
+      var inp = new Uint8Array(prev.length + info.length + 1);
+      inp.set(prev);
+      inp.set(info, prev.length);
+      inp[inp.length - 1] = counter++;
+      prev = hmacSha256(prk, inp);
+      var take = Math.min(32, len - offset);
+      out.set(prev.subarray(0, take), offset);
+      offset += take;
+    }
+    return out;
+  }
+
+  function pbkdf2Sha256(passwordStr, salt, iterations, dkLen) {
+    var pwBytes = textEnc.encode(String(passwordStr || ""));
+    var blocks = Math.ceil(dkLen / 32);
+    var out = new Uint8Array(blocks * 32);
+    for (var b = 1; b <= blocks; b++) {
+      var sb = new Uint8Array(salt.length + 4);
+      sb.set(salt);
+      new DataView(sb.buffer).setUint32(salt.length, b, false);
+      var u = hmacSha256(pwBytes, sb);
+      var t = new Uint8Array(u);
+      for (var i = 1; i < iterations; i++) {
+        u = hmacSha256(pwBytes, u);
+        for (var j = 0; j < 32; j++) t[j] ^= u[j];
+      }
+      out.set(t, (b - 1) * 32);
+    }
+    return out.subarray(0, dkLen);
+  }
+
+  // X25519 (RFC 7748)
+  var P25519 = (1n << 255n) - 19n;
+  function modP(x) { var r = x % P25519; return r >= 0n ? r : r + P25519; }
+  function powP(base, exp) {
+    var res = 1n, b = modP(base), e = exp;
+    while (e > 0n) {
+      if (e & 1n) res = (res * b) % P25519;
+      b = (b * b) % P25519;
+      e >>= 1n;
+    }
+    return res;
+  }
+  function bytesToBigIntLE(b) {
+    var n = 0n;
+    for (var i = b.length - 1; i >= 0; i--) n = (n << 8n) | BigInt(b[i]);
+    return n;
+  }
+  function bigIntToBytesLE(n, len) {
+    var out = new Uint8Array(len), x = n;
+    for (var i = 0; i < len; i++) { out[i] = Number(x & 0xffn); x >>= 8n; }
+    return out;
+  }
+  function x25519(scalarBytes, uBytes) {
+    var kArr = new Uint8Array(scalarBytes);
+    kArr[0] &= 248; kArr[31] &= 127; kArr[31] |= 64;
+    var uArr = new Uint8Array(uBytes);
+    uArr[31] &= 127;
+    var k = bytesToBigIntLE(kArr);
+    var x1 = modP(bytesToBigIntLE(uArr));
+    var x2 = 1n, z2 = 0n, x3 = x1, z3 = 1n, swap = 0n;
+    for (var t = 254n; t >= 0n; t--) {
+      var kt = (k >> t) & 1n;
+      swap ^= kt;
+      if (swap) { var tx = x2; x2 = x3; x3 = tx; var tz = z2; z2 = z3; z3 = tz; }
+      swap = kt;
+      var A = modP(x2 + z2);
+      var AA = modP(A * A);
+      var B = modP(x2 - z2);
+      var BB = modP(B * B);
+      var E = modP(AA - BB);
+      var C = modP(x3 + z3);
+      var D = modP(x3 - z3);
+      var DA = modP(D * A);
+      var CB = modP(C * B);
+      x3 = modP((DA + CB) * (DA + CB));
+      z3 = modP(x1 * modP((DA - CB) * (DA - CB)));
+      x2 = modP(AA * BB);
+      z2 = modP(E * modP(AA + 121665n * E));
+    }
+    if (swap) { var tx2 = x2; x2 = x3; x3 = tx2; var tz2 = z2; z2 = z3; z3 = tz2; }
+    var res = modP(x2 * powP(z2, P25519 - 2n));
+    var out = bigIntToBytesLE(res, 32);
+    var nonZero = 0;
+    for (var i = 0; i < 32; i++) nonZero |= out[i];
+    if (!nonZero) throw new Error("Invalid X25519 point");
+    return out;
+  }
+  function x25519PublicKey(privBytes) {
+    var base = new Uint8Array(32);
+    base[0] = 9;
+    return x25519(privBytes, base);
+  }
+  function generateX25519Keypair() {
+    var priv = randBytes(32);
+    priv[0] &= 248; priv[31] &= 127; priv[31] |= 64;
+    var pub = x25519PublicKey(priv);
+    return { priv: priv, pub: pub };
+  }
+
+  // ChaCha20-Poly1305 AEAD (RFC 8439)
+  function chacha20Block(key, counter, nonce) {
+    var s = new Uint32Array(16);
+    s[0] = 0x61707865; s[1] = 0x3320646e; s[2] = 0x79622d32; s[3] = 0x6b206574;
+    var kdv = new DataView(key.buffer, key.byteOffset, 32);
+    for (var i = 0; i < 8; i++) s[4 + i] = kdv.getUint32(i * 4, true);
+    s[12] = counter >>> 0;
+    var ndv = new DataView(nonce.buffer, nonce.byteOffset, 12);
+    for (var j = 0; j < 3; j++) s[13 + j] = ndv.getUint32(j * 4, true);
+
+    var w = new Uint32Array(s);
+    var rotl = function (v, n) { return (v << n) | (v >>> (32 - n)); };
+    var qr = function (a, b, c, d) {
+      w[a] = (w[a] + w[b]) >>> 0; w[d] = rotl(w[d] ^ w[a], 16);
+      w[c] = (w[c] + w[d]) >>> 0; w[b] = rotl(w[b] ^ w[c], 12);
+      w[a] = (w[a] + w[b]) >>> 0; w[d] = rotl(w[d] ^ w[a], 8);
+      w[c] = (w[c] + w[d]) >>> 0; w[b] = rotl(w[b] ^ w[c], 7);
+    };
+    for (var r = 0; r < 10; r++) {
+      qr(0, 4, 8, 12); qr(1, 5, 9, 13); qr(2, 6, 10, 14); qr(3, 7, 11, 15);
+      qr(0, 5, 10, 15); qr(1, 6, 11, 12); qr(2, 7, 8, 13); qr(3, 4, 9, 14);
+    }
+    var out = new Uint8Array(64);
+    var odv = new DataView(out.buffer);
+    for (var m = 0; m < 16; m++) odv.setUint32(m * 4, (w[m] + s[m]) >>> 0, true);
+    return out;
+  }
+
+  function chacha20Xor(key, counter, nonce, data) {
+    var out = new Uint8Array(data.length);
+    for (var off = 0, blk = counter; off < data.length; off += 64, blk++) {
+      var ks = chacha20Block(key, blk, nonce);
+      var n = Math.min(64, data.length - off);
+      for (var i = 0; i < n; i++) out[off + i] = data[off + i] ^ ks[i];
+    }
+    return out;
+  }
+
+  var P1305 = (1n << 130n) - 5n;
+  function poly1305Tag(otk, aad, ciphertext) {
+    var rArr = new Uint8Array(otk.subarray(0, 16));
+    rArr[3] &= 15; rArr[7] &= 15; rArr[11] &= 15; rArr[15] &= 15;
+    rArr[4] &= 252; rArr[8] &= 252; rArr[12] &= 252;
+    var r = bytesToBigIntLE(rArr);
+    var s = bytesToBigIntLE(otk.subarray(16, 32));
+    var acc = 0n;
+
+    function procPadded16(buf) {
+      for (var off = 0; off < buf.length; off += 16) {
+        var chunk = buf.subarray(off, Math.min(off + 16, buf.length));
+        if (chunk.length < 16) {
+          var padded = new Uint8Array(16);
+          padded.set(chunk);
+          chunk = padded;
+        }
+        var n = bytesToBigIntLE(chunk) + (1n << 128n);
+        acc = ((acc + n) * r) % P1305;
+      }
+    }
+    procPadded16(aad);
+    procPadded16(ciphertext);
+    var lens = new Uint8Array(16);
+    var ldv = new DataView(lens.buffer);
+    ldv.setUint32(0, aad.length >>> 0, true);
+    ldv.setUint32(4, Math.floor(aad.length / 0x100000000), true);
+    ldv.setUint32(8, ciphertext.length >>> 0, true);
+    ldv.setUint32(12, Math.floor(ciphertext.length / 0x100000000), true);
+    procPadded16(lens);
+    var tag = (acc + s) & ((1n << 128n) - 1n);
+    return bigIntToBytesLE(tag, 16);
+  }
+
+  function aeadEncrypt(key, nonce, plaintext, aad) {
+    var otk = chacha20Block(key, 0, nonce).subarray(0, 32);
+    var ct = chacha20Xor(key, 1, nonce, plaintext);
+    var tag = poly1305Tag(otk, aad, ct);
+    var out = new Uint8Array(ct.length + 16);
+    out.set(ct);
+    out.set(tag, ct.length);
+    return out;
+  }
+
+  function aeadDecrypt(key, nonce, sealed, aad) {
+    if (sealed.length < 16) throw new Error("Ciphertext too short");
+    var ct = sealed.subarray(0, sealed.length - 16);
+    var tag = sealed.subarray(sealed.length - 16);
+    var otk = chacha20Block(key, 0, nonce).subarray(0, 32);
+    var expTag = poly1305Tag(otk, aad, ct);
+    var diff = 0;
+    for (var i = 0; i < 16; i++) diff |= tag[i] ^ expTag[i];
+    if (diff !== 0) throw new Error("AEAD tag mismatch");
+    return chacha20Xor(key, 1, nonce, ct);
+  }
+
+  // Управление ключами пользователя и комнат
+  var myPrivKey = null;
+  var myPubKey = null;
+  var peerPubKeys = {};
+  var roomKeysCache = {};
+
+  function saveLocalPrivKey(username, privBytes) {
+    var u = normAt(username);
+    if (!u || !privBytes) return;
+    localStorage.setItem("tlcgram_privkey_" + u, toB64(privBytes));
+  }
+
+  function loadLocalPrivKey(username) {
+    var u = normAt(username);
+    var b64 = u ? localStorage.getItem("tlcgram_privkey_" + u) : "";
+    if (!b64) return null;
+    try {
+      var arr = fromB64(b64);
+      return arr.length === 32 ? arr : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function buildEncryptedKeyBundle(password) {
+    var kp = generateX25519Keypair();
+    var salt = randBytes(16);
+    var iv = randBytes(12);
+    var kek = pbkdf2Sha256(password, salt, 100000, 32);
+    var sealedPriv = aeadEncrypt(kek, iv, kp.priv, textEnc.encode("tlcgram-privkey-v2"));
+    return {
+      priv: kp.priv,
+      pub: kp.pub,
+      pub_key: toB64(kp.pub),
+      enc_priv_key: toB64(sealedPriv),
+      key_salt: toB64(salt),
+      key_iv: toB64(iv)
+    };
+  }
+
+  function unlockOrProvisionUserKeys(username, password, serverData) {
+    var u = normAt(username);
+    if (serverData && serverData.pub_key && serverData.enc_priv_key && serverData.key_salt && serverData.key_iv && password) {
+      var kek = pbkdf2Sha256(password, fromB64(serverData.key_salt), 100000, 32);
+      var priv = aeadDecrypt(kek, fromB64(serverData.key_iv), fromB64(serverData.enc_priv_key), textEnc.encode("tlcgram-privkey-v2"));
+      myPrivKey = priv;
+      myPubKey = x25519PublicKey(priv);
+      saveLocalPrivKey(u, priv);
+      return Promise.resolve();
+    }
+    var localPriv = loadLocalPrivKey(u);
+    if (localPriv && serverData && serverData.pub_key) {
+      myPrivKey = localPriv;
+      myPubKey = x25519PublicKey(localPriv);
+      return Promise.resolve();
+    }
+    if (password) {
+      var bundle = buildEncryptedKeyBundle(password);
+      myPrivKey = bundle.priv;
+      myPubKey = bundle.pub;
+      saveLocalPrivKey(u, bundle.priv);
+      return api("/api/auth/keys", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          pub_key: bundle.pub_key,
+          enc_priv_key: bundle.enc_priv_key,
+          key_salt: bundle.key_salt,
+          key_iv: bundle.key_iv
+        })
+      });
+    }
+    return Promise.resolve();
+  }
+
+  function cachePeerPubKey(peerHandle, pubKeyB64) {
+    var h = normAt(peerHandle);
+    if (h && pubKeyB64) {
+      peerPubKeys[h] = pubKeyB64;
+      try { localStorage.setItem("tlcgram_pub_" + h, pubKeyB64); } catch (e) {}
+    }
+  }
+
+  function getPeerPubKeyBytes(peerHandle) {
+    var h = normAt(peerHandle);
+    if (!h) return null;
+    if (h === currentUser && myPubKey) return myPubKey;
+    var b64 = peerPubKeys[h] || localStorage.getItem("tlcgram_pub_" + h) || "";
+    if (!b64) return null;
+    try {
+      var arr = fromB64(b64);
+      return arr.length === 32 ? arr : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function wrapRoomKeyForRecipient(roomKeyBytes, recipientPubBytes) {
+    var eph = generateX25519Keypair();
+    var iv = randBytes(12);
+    var shared = x25519(eph.priv, recipientPubBytes);
+    var wrapKey = hkdfSha256(shared, iv, textEnc.encode("tlcgram-roomkey-wrap-v2"), 32);
+    var sealed = aeadEncrypt(wrapKey, iv, roomKeyBytes, eph.pub);
+    return JSON.stringify({ v: 2, epk: toB64(eph.pub), iv: toB64(iv), data: toB64(sealed) });
+  }
+
+  function unwrapRoomKey(wrappedStr) {
+    if (!wrappedStr || !myPrivKey) return null;
+    try {
+      var obj = typeof wrappedStr === "string" ? JSON.parse(wrappedStr) : wrappedStr;
+      var epk = fromB64(obj.epk);
+      var iv = fromB64(obj.iv);
+      var sealed = fromB64(obj.data);
+      var shared = x25519(myPrivKey, epk);
+      var wrapKey = hkdfSha256(shared, iv, textEnc.encode("tlcgram-roomkey-wrap-v2"), 32);
+      var rk = aeadDecrypt(wrapKey, iv, sealed, epk);
+      return rk.length === 32 ? rk : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function getRoomKey(roomId) {
+    if (!roomId) return null;
+    if (roomKeysCache[roomId]) return roomKeysCache[roomId];
+    var chatObj = (activeChat && activeChat.room_id === roomId) ? activeChat : chats.find(function (c) { return c.room_id === roomId; });
+    if (chatObj && chatObj.enc_room_key) {
+      var rk = unwrapRoomKey(chatObj.enc_room_key);
+      if (rk) {
+        roomKeysCache[roomId] = rk;
+        try { localStorage.setItem("tlcgram_rk_" + currentUser + "_" + roomId, toB64(rk)); } catch (e) {}
+        return rk;
+      }
+    }
+    var saved = localStorage.getItem("tlcgram_rk_" + currentUser + "_" + roomId);
+    if (saved) {
+      try {
+        var arr = fromB64(saved);
+        if (arr.length === 32) {
+          roomKeysCache[roomId] = arr;
+          return arr;
+        }
+      } catch (e) {}
+    }
+    return null;
+  }
+
+  function distributePendingCommunityKeys(roomId, pendingMembers) {
+    if (!roomId || !Array.isArray(pendingMembers) || !pendingMembers.length) return;
+    var rk = getRoomKey(roomId);
+    if (!rk) return;
+    var keysPayload = {};
+    var count = 0;
+    pendingMembers.forEach(function (m) {
+      if (m && m.username && m.pub_key) {
+        try {
+          var pubBytes = fromB64(m.pub_key);
+          if (pubBytes.length === 32) {
+            keysPayload[m.username] = wrapRoomKeyForRecipient(rk, pubBytes);
+            count++;
+          }
+        } catch (e) {}
+      }
+    });
+    if (count > 0) {
+      api("/api/communities/keys", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ room_id: roomId, keys: keysPayload })
+      });
+    }
+  }
+
+  // Fallback для старых сообщений v1 (если остались в базе до обновления)
+  function deriveLegacyKey(roomId) {
     var seed = "tlcgram_key::" + String(roomId || ""), h = new Uint8Array(32), acc = 0x811c9dc5;
     for (var i = 0; i < seed.length; i++) acc = Math.imul(acc ^ seed.charCodeAt(i), 0x01000193) >>> 0;
     for (var j = 0; j < 32; j++) { acc = Math.imul(acc ^ ((j * 2654435761) >>> 0), 1664525) + 1013904223; h[j] = (acc >>> 24) & 0xff; }
     return h;
   }
+
   function encryptMsg(obj, roomId) {
-    var key = deriveKey(roomId), plain = new TextEncoder().encode(JSON.stringify(obj)), iv = new Uint8Array(16);
-    if (window.crypto && crypto.getRandomValues) crypto.getRandomValues(iv);
-    var cipher = plain.map(function (b, k) { return b ^ key[k % 32] ^ iv[k % 16]; });
-    var toB64 = function (arr) { var s = ""; for (var i = 0; i < arr.length; i += 4096) s += String.fromCharCode.apply(null, arr.subarray(i, i + 4096)); return btoa(s); };
-    return { v: 1, iv: toB64(iv), data: toB64(cipher) };
+    if (!myPrivKey) throw new Error("Ключ шифрования не инициализирован");
+    var targetChat = (activeChat && activeChat.room_id === roomId) ? activeChat : chats.find(function (c) { return c.room_id === roomId; });
+    var isCommunity = String(roomId || "").indexOf("comm_") === 0 || (targetChat && targetChat.kind !== "dm");
+    var iv = randBytes(12);
+    var plain = textEnc.encode(JSON.stringify(obj));
+
+    if (isCommunity) {
+      var rk = getRoomKey(roomId);
+      if (!rk) throw new Error("Отсутствует ключ комнаты");
+      var aadComm = textEnc.encode("v2|comm|" + roomId + "|" + currentUser);
+      var sealedComm = aeadEncrypt(rk, iv, plain, aadComm);
+      return { v: 2, t: "comm", sender: currentUser, iv: toB64(iv), data: toB64(sealedComm) };
+    }
+
+    var peerHandle = targetChat ? targetChat.peer : "";
+    if (!peerHandle && String(roomId || "").indexOf("dm_") === 0) {
+      var parts = String(roomId).slice(3).split("_@");
+      if (parts.length === 2) {
+        var u1 = normAt(parts[0]), u2 = normAt("@" + parts[1]);
+        peerHandle = (u1 === currentUser) ? u2 : u1;
+      }
+    }
+    var peerPub = getPeerPubKeyBytes(peerHandle);
+    if (!peerPub) throw new Error("Публичный ключ собеседника не найден");
+
+    var salt = randBytes(16);
+    var ephPriv = hkdfSha256(myPrivKey, salt, textEnc.encode("tlcgram-eph-v2"), 32);
+    ephPriv[0] &= 248; ephPriv[31] &= 127; ephPriv[31] |= 64;
+    var ephPub = x25519PublicKey(ephPriv);
+
+    var staticShared = x25519(myPrivKey, peerPub);
+    var ephShared = x25519(ephPriv, peerPub);
+    var msgKey = hkdfSha256(concatBytes(staticShared, ephShared), salt, textEnc.encode("tlcgram-dm-msg-v2|" + roomId), 32);
+    var aadDm = textEnc.encode("v2|dm|" + roomId + "|" + currentUser);
+    var sealedDm = aeadEncrypt(msgKey, iv, plain, aadDm);
+
+    return {
+      v: 2,
+      t: "dm",
+      sender: currentUser,
+      epk: toB64(ephPub),
+      salt: toB64(salt),
+      iv: toB64(iv),
+      data: toB64(sealedDm)
+    };
   }
+
   function decryptMsg(p, roomId) {
-    var key = deriveKey(roomId), fromB64 = function (s) { return Uint8Array.from(atob(s), function (c) { return c.charCodeAt(0); }); };
-    var iv = fromB64(p.iv), cipher = fromB64(p.data);
-    var plain = cipher.map(function (b, k) { return b ^ key[k % 32] ^ iv[k % 16]; });
-    return JSON.parse(new TextDecoder().decode(plain));
+    if (!p || typeof p !== "object") throw new Error("Invalid payload");
+    if (p.v === 1) {
+      var lkey = deriveLegacyKey(roomId);
+      var liv = fromB64(p.iv), lcipher = fromB64(p.data);
+      var lplain = lcipher.map(function (b, k) { return b ^ lkey[k % 32] ^ liv[k % 16]; });
+      return JSON.parse(textDec.decode(lplain));
+    }
+    if (p.v !== 2 || !myPrivKey) throw new Error("Unsupported version or locked key");
+
+    var iv = fromB64(p.iv);
+    var sealed = fromB64(p.data);
+
+    if (p.t === "comm") {
+      var rk = getRoomKey(roomId);
+      if (!rk) {
+        return { sender: p.sender || "", text: "Ожидание ключа шифрования...", time: "", _pendingKey: true };
+      }
+      var aadComm = textEnc.encode("v2|comm|" + roomId + "|" + String(p.sender || ""));
+      var plainComm = aeadDecrypt(rk, iv, sealed, aadComm);
+      var objComm = JSON.parse(textDec.decode(plainComm));
+      objComm.sender = p.sender || objComm.sender;
+      return objComm;
+    }
+
+    var targetChat = (activeChat && activeChat.room_id === roomId) ? activeChat : chats.find(function (c) { return c.room_id === roomId; });
+    var peerHandle = (p.sender === currentUser) ? (targetChat ? targetChat.peer : "") : p.sender;
+    if (!peerHandle && String(roomId || "").indexOf("dm_") === 0) {
+      var parts = String(roomId).slice(3).split("_@");
+      if (parts.length === 2) {
+        var u1 = normAt(parts[0]), u2 = normAt("@" + parts[1]);
+        peerHandle = (u1 === currentUser) ? u2 : u1;
+      }
+    }
+    var peerPub = getPeerPubKeyBytes(peerHandle);
+    if (!peerPub) throw new Error("Нет публичного ключа собеседника");
+
+    var salt = fromB64(p.salt);
+    var staticShared = x25519(myPrivKey, peerPub);
+    var ephShared;
+    if (p.sender === currentUser) {
+      var ephPriv = hkdfSha256(myPrivKey, salt, textEnc.encode("tlcgram-eph-v2"), 32);
+      ephPriv[0] &= 248; ephPriv[31] &= 127; ephPriv[31] |= 64;
+      ephShared = x25519(ephPriv, peerPub);
+    } else {
+      ephShared = x25519(myPrivKey, fromB64(p.epk));
+    }
+
+    var msgKey = hkdfSha256(concatBytes(staticShared, ephShared), salt, textEnc.encode("tlcgram-dm-msg-v2|" + roomId), 32);
+    var aadDm = textEnc.encode("v2|dm|" + roomId + "|" + String(p.sender || ""));
+    var plainDm = aeadDecrypt(msgKey, iv, sealed, aadDm);
+    var objDm = JSON.parse(textDec.decode(plainDm));
+    objDm.sender = p.sender || objDm.sender;
+    return objDm;
   }
 
   function formatLastSeen(ms, nowMs) {
@@ -356,6 +950,7 @@ document.addEventListener("DOMContentLoaded", function () {
       chats.forEach(function (c) { existingPeers[c.peer.toLowerCase()] = true; });
 
       var items = ((res.ok && res.data.results) || []).filter(function (item) {
+        if (item.kind === "dm" && item.pub_key) cachePeerPubKey(item.handle, item.pub_key);
         return !existingPeers[item.handle.toLowerCase()];
       });
 
@@ -392,6 +987,7 @@ document.addEventListener("DOMContentLoaded", function () {
             body: JSON.stringify({ me: currentUser, peer: item.handle, preview: true })
           }).then(function (r) {
             if (r.ok && r.data.chat) {
+              if (r.data.chat.peer_pub_key) cachePeerPubKey(r.data.chat.peer, r.data.chat.peer_pub_key);
               if (r.data.chat.kind === "dm") syncChats();
               replaceModalWithRoom($("modal-search"), r.data.chat);
             }
@@ -431,6 +1027,7 @@ document.addEventListener("DOMContentLoaded", function () {
       api("/api/profile?handle=" + encodeURIComponent(activeChat.peer)).then(function (res) {
         if (res.ok && res.data.profile) {
           var p = res.data.profile;
+          if (p.pub_key) cachePeerPubKey(p.handle, p.pub_key);
           activeChat.peer_bio = p.bio || "";
           activeChat.peer_avatar = p.avatar || "";
           renderAvatar($("info-avatar-preview"), p.handle, p.avatar);
@@ -494,10 +1091,17 @@ document.addEventListener("DOMContentLoaded", function () {
   function toggleCommunitySubscription(chat, subscribe) {
     if (!chat) return;
     var endpoint = subscribe ? "/api/communities/join" : "/api/communities/leave";
+    var bodyObj = { room_id: chat.room_id, username: currentUser };
+    if (subscribe && myPubKey) {
+      var existingRk = getRoomKey(chat.room_id);
+      if (existingRk) {
+        bodyObj.enc_room_key = wrapRoomKeyForRecipient(existingRk, myPubKey);
+      }
+    }
     api(endpoint, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ room_id: chat.room_id, username: currentUser })
+      body: JSON.stringify(bodyObj)
     }).then(function (res) {
       if (!res.ok) return;
       chat.subscribed = subscribe;
@@ -632,12 +1236,25 @@ document.addEventListener("DOMContentLoaded", function () {
   $("btn-submit-community").onclick = function () {
     var title = $("community-title-input").value.trim(), slug = cleanSlug($("community-slug-input").value), bio = $("community-bio-input").value.trim();
     if (!title || !slug) { $("community-msg").textContent = "Заполните название и адрес"; return; }
+    if (!myPubKey) { $("community-msg").textContent = "Ключ шифрования не готов, перезайдите в аккаунт"; return; }
+    var rk = randBytes(32);
+    var wrappedForOwner = wrapRoomKeyForRecipient(rk, myPubKey);
     api("/api/communities", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ owner: currentUser, kind: creatingCommunityKind, handle: "@" + creatingCommunityKind + slug, title: title, bio: bio })
+      body: JSON.stringify({
+        owner: currentUser,
+        kind: creatingCommunityKind,
+        handle: "@" + creatingCommunityKind + slug,
+        title: title,
+        bio: bio,
+        enc_room_key: wrappedForOwner
+      })
     }).then(function (res) {
       if (!res.ok) { $("community-msg").textContent = res.data.error || "Ошибка"; return; }
+      var rid = res.data.chat.room_id;
+      roomKeysCache[rid] = rk;
+      try { localStorage.setItem("tlcgram_rk_" + currentUser + "_" + rid, toB64(rk)); } catch (e) {}
       chats.unshift(res.data.chat);
       renderChats();
       replaceModalWithRoom($("modal-create-community"), res.data.chat);
@@ -653,15 +1270,39 @@ document.addEventListener("DOMContentLoaded", function () {
   function authSubmit(endpoint, uInp, pInp, msgEl, onOk) {
     var h = cleanHandle(uInp.value), p = pInp.value;
     if (!h || isReserved(h) || !p) { msgEl.textContent = "Проверьте логин и пароль"; return; }
-    api(endpoint, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username: "@" + h, password: p }) })
+    var bodyPayload = { username: "@" + h, password: p };
+    var regBundle = null;
+    if (endpoint === "/api/auth/register") {
+      if (p.length < 8) { msgEl.textContent = "Пароль должен быть не короче 8 символов"; return; }
+      regBundle = buildEncryptedKeyBundle(p);
+      bodyPayload.pub_key = regBundle.pub_key;
+      bodyPayload.enc_priv_key = regBundle.enc_priv_key;
+      bodyPayload.key_salt = regBundle.key_salt;
+      bodyPayload.key_iv = regBundle.key_iv;
+    }
+    api(endpoint, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(bodyPayload) })
       .then(function (res) {
         if (!res.ok) { msgEl.textContent = res.data.error || "Ошибка"; return; }
-        pInp.value = "";
-        myAvatar = res.data.avatar || "";
-        myBio = res.data.bio || "";
-        saveSession(res.data.username);
-        if (onOk) onOk();
-        showMainApp(res.data.username);
+        saveSession(res.data.username, res.data.token || "");
+        currentUser = normAt(res.data.username);
+        var promise;
+        if (regBundle) {
+          myPrivKey = regBundle.priv;
+          myPubKey = regBundle.pub;
+          saveLocalPrivKey(currentUser, regBundle.priv);
+          promise = Promise.resolve();
+        } else {
+          promise = unlockOrProvisionUserKeys(res.data.username, p, res.data);
+        }
+        return promise.then(function () {
+          pInp.value = "";
+          myAvatar = res.data.avatar || "";
+          myBio = res.data.bio || "";
+          if (onOk) onOk();
+          showMainApp(res.data.username);
+        }).catch(function () {
+          msgEl.textContent = "Не удалось расшифровать ключ аккаунта";
+        });
       });
   }
 
@@ -678,6 +1319,19 @@ document.addEventListener("DOMContentLoaded", function () {
     closeAllModals();
     currentUser = normAt(username);
     saveSession(currentUser);
+    if (!myPrivKey) {
+      var lp = loadLocalPrivKey(currentUser);
+      if (lp) {
+        myPrivKey = lp;
+        myPubKey = x25519PublicKey(lp);
+      } else {
+        localStorage.removeItem("tlcgram_active_user");
+        showAuthScreen();
+        $("login-user").value = cleanHandle(currentUser);
+        $("login-msg").textContent = "Введите пароль для разблокировки ключей";
+        return;
+      }
+    }
     renderHandle($("current-user-chip"), currentUser);
     $("auth-screen").classList.add("hidden");
     $("main-app").classList.remove("hidden", "in-room");
@@ -689,7 +1343,7 @@ document.addEventListener("DOMContentLoaded", function () {
   }
 
   function showAuthScreen() {
-    clearInterval(loopTimer); currentUser = ""; activeChat = null; chats = []; closeAllModals();
+    clearInterval(loopTimer); currentUser = ""; myPrivKey = null; myPubKey = null; roomKeysCache = {}; activeChat = null; chats = []; closeAllModals();
     $("main-app").classList.add("hidden"); $("auth-screen").classList.remove("hidden");
     var saved = getSavedAccounts();
     $("auth-saved-wrap").classList.toggle("hidden", !saved.length);
@@ -722,7 +1376,16 @@ document.addEventListener("DOMContentLoaded", function () {
 
   $("open-settings-auth").onclick = openSettings;
   $("open-settings-app").onclick = openSettings;
-  $("btn-logout").onclick = function () { localStorage.removeItem("tlcgram_active_user"); showAuthScreen(); };
+  $("btn-logout").onclick = function () {
+    var u = currentUser;
+    api("/api/auth/logout", { method: "POST" }).catch(function () {});
+    localStorage.removeItem("tlcgram_active_user");
+    if (u) {
+      localStorage.removeItem("tlcgram_token_" + u);
+      localStorage.removeItem("tlcgram_privkey_" + u);
+    }
+    showAuthScreen();
+  };
   $("btn-open-switch").onclick = function () { openModal($("modal-switch-account")); };
 
   $("btn-save-settings").onclick = function () {
@@ -738,8 +1401,14 @@ document.addEventListener("DOMContentLoaded", function () {
 
   $("btn-delete-account").onclick = function () {
     if (!confirm("Удалить аккаунт " + currentUser + "?")) return;
-    api("/api/auth/account?username=" + encodeURIComponent(currentUser), { method: "DELETE" }).then(function (r) {
-      if (r.ok) { localStorage.removeItem("tlcgram_active_user"); showAuthScreen(); }
+    var u = currentUser;
+    api("/api/auth/account?username=" + encodeURIComponent(u), { method: "DELETE" }).then(function (r) {
+      if (r.ok) {
+        localStorage.removeItem("tlcgram_active_user");
+        localStorage.removeItem("tlcgram_token_" + u);
+        localStorage.removeItem("tlcgram_privkey_" + u);
+        showAuthScreen();
+      }
     });
   };
 
@@ -753,6 +1422,16 @@ document.addEventListener("DOMContentLoaded", function () {
       if (typeof res.data.my_avatar === "string") myAvatar = res.data.my_avatar;
       if (typeof res.data.my_bio === "string") myBio = res.data.my_bio;
       chats = res.data.chats || [];
+      chats.forEach(function (c) {
+        if (c.kind === "dm" && c.peer_pub_key) {
+          cachePeerPubKey(c.peer, c.peer_pub_key);
+        } else if (c.kind !== "dm") {
+          if (c.enc_room_key) getRoomKey(c.room_id);
+          if (Array.isArray(c.pending_key_members) && c.pending_key_members.length) {
+            distributePendingCommunityKeys(c.room_id, c.pending_key_members);
+          }
+        }
+      });
       renderChats();
       if (activeChat) {
         var upd = chats.find(function (c) { return c.room_id === activeChat.room_id; });
@@ -821,6 +1500,8 @@ document.addEventListener("DOMContentLoaded", function () {
 
   function openRoom(chat) {
     activeChat = chat; lastId = 0; lastUpdatedSync = 0; peerReadUpTo = Number(chat.peer_read_up_to || 0);
+    if (chat.kind === "dm" && chat.peer_pub_key) cachePeerPubKey(chat.peer, chat.peer_pub_key);
+    if (chat.kind !== "dm" && chat.enc_room_key) getRoomKey(chat.room_id);
     roomMessagesMap = {}; clearContext(); clearAttach(); $("messages-list").innerHTML = "";
     $("main-app").classList.add("in-room"); $("chat-placeholder").classList.add("hidden"); $("chat-room").classList.remove("hidden");
     if (!hasNavLayer("room")) {
@@ -841,6 +1522,7 @@ document.addEventListener("DOMContentLoaded", function () {
     api("/api/chats", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ me: currentUser, peer: "@" + slug, preview: true }) })
       .then(function (r) {
         if (!r.ok) { $("new-chat-msg").textContent = r.data.error || "Не найдено"; return; }
+        if (r.data.chat.peer_pub_key) cachePeerPubKey(r.data.chat.peer, r.data.chat.peer_pub_key);
         if (r.data.chat.kind === "dm") syncChats();
         replaceModalWithRoom($("modal-new-chat"), r.data.chat);
       });
@@ -856,6 +1538,24 @@ document.addEventListener("DOMContentLoaded", function () {
       .then(function (res) {
         if (!res.ok || !activeChat || activeChat.room_id !== roomId) return;
         var d = res.data;
+        if (d.peer_pub_key && activeChat.kind === "dm") {
+          activeChat.peer_pub_key = d.peer_pub_key;
+          cachePeerPubKey(activeChat.peer, d.peer_pub_key);
+        }
+        var hadRoomKey = !!getRoomKey(roomId);
+        if (d.enc_room_key && activeChat.kind !== "dm") {
+          activeChat.enc_room_key = d.enc_room_key;
+          getRoomKey(roomId);
+        }
+        if (!hadRoomKey && getRoomKey(roomId)) {
+          lastId = 0;
+          $("messages-list").innerHTML = "";
+          pollMessages(true);
+          return;
+        }
+        if (Array.isArray(d.pending_key_members) && d.pending_key_members.length) {
+          distributePendingCommunityKeys(roomId, d.pending_key_members);
+        }
         if (typeof d.members_count === "number" && (activeChat.kind === "channel" || activeChat.kind === "group")) {
           activeChat.members_count = d.members_count;
           $("room-peer-status").textContent = activeChat.peer + " • " + formatMembersCount(d.members_count, activeChat.kind);
@@ -988,7 +1688,13 @@ document.addEventListener("DOMContentLoaded", function () {
     chats.filter(function (c) { return (c.kind || "dm") !== "channel" || c.owner === currentUser; }).forEach(function (c) {
       var r = document.createElement("div"); r.className = "chat-row"; r.textContent = c.title || c.peer;
       r.onclick = function () {
-        var p = encryptMsg({ sender: currentUser, text: forwardTargetMsg.text || "", time: new Date().toTimeString().slice(0, 5), forwardedFrom: forwardTargetMsg.forwardedFrom || forwardTargetMsg.sender, attachment: forwardTargetMsg.attachment || null }, c.room_id);
+        var p;
+        try {
+          p = encryptMsg({ sender: currentUser, text: forwardTargetMsg.text || "", time: new Date().toTimeString().slice(0, 5), forwardedFrom: forwardTargetMsg.forwardedFrom || forwardTargetMsg.sender, attachment: forwardTargetMsg.attachment || null }, c.room_id);
+        } catch (err) {
+          alert(err.message || "Ошибка шифрования");
+          return;
+        }
         api("/api/messages", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ room_id: c.room_id, payload: p, created_at: Date.now() }) }).then(function () {
           replaceModalWithRoom($("modal-forward"), c);
         });
@@ -1049,17 +1755,31 @@ document.addEventListener("DOMContentLoaded", function () {
     var txt = $("msg-input").value.trim();
     if (editTarget) {
       if (!txt && !editTarget.attachment) return;
-      sending = true;
       var upd = Object.assign({}, editTarget, { text: txt, edited: true });
-      api("/api/messages/edit", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ room_id: activeChat.room_id, msg_id: editTarget.id, payload: encryptMsg(upd, activeChat.room_id) }) })
+      var encUpd;
+      try {
+        encUpd = encryptMsg(upd, activeChat.room_id);
+      } catch (err) {
+        alert(err.message || "Ошибка шифрования");
+        return;
+      }
+      sending = true;
+      api("/api/messages/edit", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ room_id: activeChat.room_id, msg_id: editTarget.id, payload: encUpd }) })
         .then(function (r) { if (r.ok) { renderBubble(upd, true, false); $("msg-input").value = ""; clearContext(); } })
         .finally(function () { sending = false; });
       return;
     }
     if (!txt && !pendingFile) return;
-    sending = true;
     var raw = { sender: currentUser, text: txt, time: new Date().toTimeString().slice(0, 5), replyTo: replyTarget, attachment: pendingFile };
-    api("/api/messages", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ room_id: activeChat.room_id, sender: currentUser, payload: encryptMsg(raw, activeChat.room_id), created_at: Date.now() }) })
+    var encRaw;
+    try {
+      encRaw = encryptMsg(raw, activeChat.room_id);
+    } catch (err) {
+      alert(err.message || "Ошибка шифрования");
+      return;
+    }
+    sending = true;
+    api("/api/messages", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ room_id: activeChat.room_id, sender: currentUser, payload: encRaw, created_at: Date.now() }) })
       .then(function (res) {
         $("msg-input").value = ""; clearAttach(); clearContext();
         if (res.ok && res.data && res.data.id > lastId) {
@@ -1215,5 +1935,5 @@ document.addEventListener("DOMContentLoaded", function () {
   });
 
   var remembered = normAt(localStorage.getItem("tlcgram_active_user") || "");
-  if (remembered) showMainApp(remembered); else showAuthScreen();
+  if (remembered && getSessionToken(remembered) && loadLocalPrivKey(remembered)) showMainApp(remembered); else showAuthScreen();
 });
