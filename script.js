@@ -4,11 +4,22 @@ document.addEventListener("DOMContentLoaded", function () {
   var MAX_FILE_BYTES = 10 * 1024 * 1024;
   var VIDEO_EXT = [".mp4", ".mov", ".avi", ".mkv", ".webm", ".wmv", ".flv", ".3gp", ".m4v"];
 
+  // Эксклюзивные галочки только для этих двух аккаунтов
+  var SPECIAL_BADGES = {
+    "@zekapro509": "@zekapro509 является жопой команды tlcgram.",
+    "@tlczekapro509": "@tlczekapro509 является тестовым аккаунтом tlcgram."
+  };
+
   function cleanHandle(raw) {
     return String(raw || "")
       .replace(/^@+/, "")
       .replace(/[^a-zA-Z0-9_]/g, "")
       .toLowerCase();
+  }
+
+  function normalizeAtHandle(raw) {
+    var h = cleanHandle(raw);
+    return h ? "@" + h : "";
   }
 
   function getServerUrl() {
@@ -23,6 +34,52 @@ document.addEventListener("DOMContentLoaded", function () {
     }
     localStorage.setItem("tlcgram_server", clean);
     return clean;
+  }
+
+  // Запоминание активного аккаунта и списка аккаунтов на устройстве
+  function getActiveAccount() {
+    return normalizeAtHandle(localStorage.getItem("tlcgram_active_user") || "");
+  }
+
+  function getSavedAccounts() {
+    try {
+      var list = JSON.parse(localStorage.getItem("tlcgram_saved_accounts") || "[]");
+      if (!Array.isArray(list)) return [];
+      var res = [];
+      list.forEach(function (item) {
+        var norm = normalizeAtHandle(item);
+        if (norm && res.indexOf(norm) === -1) res.push(norm);
+      });
+      return res;
+    } catch (e) {
+      return [];
+    }
+  }
+
+  function saveAccountSession(username) {
+    var norm = normalizeAtHandle(username);
+    if (!norm) return;
+    localStorage.setItem("tlcgram_active_user", norm);
+    var list = getSavedAccounts();
+    if (list.indexOf(norm) === -1) {
+      list.push(norm);
+      localStorage.setItem("tlcgram_saved_accounts", JSON.stringify(list));
+    }
+  }
+
+  function clearActiveAccountSession() {
+    localStorage.removeItem("tlcgram_active_user");
+  }
+
+  function removeSavedAccount(username) {
+    var norm = normalizeAtHandle(username);
+    var list = getSavedAccounts().filter(function (u) {
+      return u !== norm;
+    });
+    localStorage.setItem("tlcgram_saved_accounts", JSON.stringify(list));
+    if (getActiveAccount() === norm) {
+      clearActiveAccountSession();
+    }
   }
 
   function getCachedChats(user) {
@@ -41,6 +98,7 @@ document.addEventListener("DOMContentLoaded", function () {
     } catch (e) {}
   }
 
+  // Шифрование сообщений в браузере
   function deriveRoomKey(roomId) {
     var seed = "tlcgram_key::" + String(roomId || "");
     var h = new Uint8Array(32);
@@ -109,11 +167,14 @@ document.addEventListener("DOMContentLoaded", function () {
     return JSON.parse(new TextDecoder().decode(plain));
   }
 
+  // DOM-элементы
   var authScreen = document.getElementById("auth-screen");
   var mainApp = document.getElementById("main-app");
 
   var btnTabLogin = document.getElementById("btn-tab-login");
   var btnTabRegister = document.getElementById("btn-tab-register");
+  var authSavedWrap = document.getElementById("auth-saved-wrap");
+  var authSavedList = document.getElementById("auth-saved-list");
   var formLogin = document.getElementById("form-login");
   var formRegister = document.getElementById("form-register");
 
@@ -138,6 +199,9 @@ document.addEventListener("DOMContentLoaded", function () {
 
   var attachBar = document.getElementById("attach-bar");
   var attachInfo = document.getElementById("attach-info");
+  var attachMenu = document.getElementById("attach-menu");
+  var cameraPicker = document.getElementById("camera-picker");
+  var galleryPicker = document.getElementById("gallery-picker");
   var filePicker = document.getElementById("file-picker");
   var composerForm = document.getElementById("composer-form");
   var msgInput = document.getElementById("msg-input");
@@ -149,9 +213,19 @@ document.addEventListener("DOMContentLoaded", function () {
   var settingsServerInput = document.getElementById("settings-server");
   var pingDot = document.getElementById("ping-dot");
   var pingText = document.getElementById("ping-text");
+  var btnOpenSwitch = document.getElementById("btn-open-switch");
   var btnLogout = document.getElementById("btn-logout");
   var btnDeleteAccount = document.getElementById("btn-delete-account");
   var settingsMsg = document.getElementById("settings-msg");
+
+  var modalSwitchAccount = document.getElementById("modal-switch-account");
+  var switchSavedWrap = document.getElementById("switch-saved-wrap");
+  var switchSavedList = document.getElementById("switch-saved-list");
+  var formSwitchAccount = document.getElementById("form-switch-account");
+  var switchUserInput = document.getElementById("switch-user");
+  var switchPassInput = document.getElementById("switch-pass");
+  var switchMsg = document.getElementById("switch-msg");
+  var btnSwitchSubmit = document.getElementById("btn-switch-submit");
 
   var modalNewChat = document.getElementById("modal-new-chat");
   var newChatUserInput = document.getElementById("new-chat-user");
@@ -161,9 +235,13 @@ document.addEventListener("DOMContentLoaded", function () {
   var photoTitle = document.getElementById("photo-title");
   var photoStage = document.getElementById("photo-stage");
   var photoPreviewImg = document.getElementById("photo-preview-img");
-  var btnResetZoom = document.getElementById("btn-reset-zoom");
   var btnDownloadPhoto = document.getElementById("btn-download-photo");
 
+  var modalBadge = document.getElementById("modal-badge");
+  var badgeModalUser = document.getElementById("badge-modal-user");
+  var badgeModalText = document.getElementById("badge-modal-text");
+
+  // Состояние приложения
   var currentUser = "";
   var serverUrl = getServerUrl();
   var chats = [];
@@ -172,6 +250,23 @@ document.addEventListener("DOMContentLoaded", function () {
   var pendingFile = null;
   var sending = false;
   var loopTimer = null;
+
+  function openModal(el) {
+    if (el) el.classList.add("open");
+  }
+
+  function closeModal(el) {
+    if (el) el.classList.remove("open");
+  }
+
+  function closeAllModals() {
+    resetPhotoTransform();
+    closeModal(modalSettings);
+    closeModal(modalSwitchAccount);
+    closeModal(modalNewChat);
+    closeModal(modalPhoto);
+    closeModal(modalBadge);
+  }
 
   function escapeText(str) {
     return String(str || "")
@@ -186,6 +281,49 @@ document.addEventListener("DOMContentLoaded", function () {
     if (n < 1024) return n + " Б";
     if (n < 1024 * 1024) return (n / 1024).toFixed(1) + " КБ";
     return (n / (1024 * 1024)).toFixed(2) + " МБ";
+  }
+
+  // Отрисовка @username с эксклюзивной галочкой (только для @zekapro509 и @tlczekapro509)
+  function renderHandleElement(container, username) {
+    if (!container) return;
+    var norm = normalizeAtHandle(username);
+    container.innerHTML = "";
+    var wrap = document.createElement("span");
+    wrap.className = "handle-wrap";
+
+    var txt = document.createElement("span");
+    txt.className = "handle-text";
+    txt.textContent = norm;
+    wrap.appendChild(txt);
+
+    if (Object.prototype.hasOwnProperty.call(SPECIAL_BADGES, norm)) {
+      var badgeBtn = document.createElement("button");
+      badgeBtn.type = "button";
+      badgeBtn.className = "verified-badge";
+      badgeBtn.title = "Информация об аккаунте";
+      badgeBtn.setAttribute("aria-label", "Информация об аккаунте");
+      badgeBtn.innerHTML =
+        '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">' +
+        '<path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path>' +
+        '<polyline points="22 4 12 14.01 9 11.01"></polyline>' +
+        "</svg>";
+      badgeBtn.addEventListener("click", function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        openBadgePopup(norm);
+      });
+      wrap.appendChild(badgeBtn);
+    }
+
+    container.appendChild(wrap);
+  }
+
+  function openBadgePopup(username) {
+    var norm = normalizeAtHandle(username);
+    if (!Object.prototype.hasOwnProperty.call(SPECIAL_BADGES, norm)) return;
+    badgeModalUser.textContent = norm;
+    badgeModalText.textContent = SPECIAL_BADGES[norm];
+    openModal(modalBadge);
   }
 
   // Зуминг фото двумя пальцами + перетаскивание + двойной тап
@@ -223,10 +361,6 @@ document.addEventListener("DOMContentLoaded", function () {
     var dx = t1.clientX - t2.clientX;
     var dy = t1.clientY - t2.clientY;
     return Math.sqrt(dx * dx + dy * dy);
-  }
-
-  if (btnResetZoom) {
-    btnResetZoom.addEventListener("click", resetPhotoTransform);
   }
 
   if (photoStage) {
@@ -299,7 +433,8 @@ document.addEventListener("DOMContentLoaded", function () {
     }, { passive: false });
   }
 
-  [loginUserInput, regUserInput, newChatUserInput].forEach(function (inp) {
+  // Фильтрация ввода @username (никаких эмодзи и спецсимволов)
+  [loginUserInput, regUserInput, newChatUserInput, switchUserInput].forEach(function (inp) {
     if (!inp) return;
     inp.addEventListener("input", function () {
       var c = cleanHandle(inp.value);
@@ -307,119 +442,144 @@ document.addEventListener("DOMContentLoaded", function () {
     });
   });
 
-  if (btnTabLogin && btnTabRegister && formLogin && formRegister) {
-    btnTabLogin.addEventListener("click", function () {
-      btnTabLogin.classList.add("active");
-      btnTabRegister.classList.remove("active");
-      formLogin.classList.remove("hidden");
-      formRegister.classList.add("hidden");
-      loginMsg.textContent = "";
-    });
-
-    btnTabRegister.addEventListener("click", function () {
-      btnTabRegister.classList.add("active");
-      btnTabLogin.classList.remove("active");
-      formRegister.classList.remove("hidden");
-      formLogin.classList.add("hidden");
-      regMsg.textContent = "";
+  // Сохранённые аккаунты на экране входа
+  function renderAuthSavedAccounts() {
+    var saved = getSavedAccounts();
+    if (!saved.length) {
+      authSavedWrap.classList.add("hidden");
+      authSavedList.innerHTML = "";
+      return;
+    }
+    authSavedWrap.classList.remove("hidden");
+    authSavedList.innerHTML = "";
+    saved.forEach(function (acc) {
+      var chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = "saved-chip";
+      chip.textContent = acc;
+      chip.addEventListener("click", function () {
+        btnTabLogin.click();
+        loginUserInput.value = cleanHandle(acc);
+        loginPassInput.value = "";
+        loginPassInput.focus();
+      });
+      authSavedList.appendChild(chip);
     });
   }
 
-  if (formLogin) {
-    formLogin.addEventListener("submit", function (e) {
-      e.preventDefault();
-      var h = cleanHandle(loginUserInput.value);
-      var p = loginPassInput.value;
-      if (!h) {
-        loginMsg.textContent = "Введите юзернейм после @";
-        return;
-      }
-      if (!p) {
-        loginMsg.textContent = "Введите пароль";
-        return;
-      }
+  // Переключение Войти / Зарегистрироваться
+  btnTabLogin.addEventListener("click", function () {
+    btnTabLogin.classList.add("active");
+    btnTabRegister.classList.remove("active");
+    formLogin.classList.remove("hidden");
+    formRegister.classList.add("hidden");
+    loginMsg.textContent = "";
+  });
 
-      loginMsg.textContent = "";
-      loginSubmitBtn.disabled = true;
+  btnTabRegister.addEventListener("click", function () {
+    btnTabRegister.classList.add("active");
+    btnTabLogin.classList.remove("active");
+    formRegister.classList.remove("hidden");
+    formLogin.classList.add("hidden");
+    regMsg.textContent = "";
+  });
 
-      fetch(serverUrl + "/api/auth/login", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ username: "@" + h, password: p })
-      })
-        .then(function (r) {
-          return r.json().then(function (d) {
-            return { ok: r.ok, data: d };
-          });
-        })
-        .then(function (res) {
-          if (!res.ok) {
-            loginMsg.textContent = (res.data && res.data.error) || "Неверный юзернейм или пароль";
-            return;
-          }
-          loginPassInput.value = "";
-          showMainApp(res.data.username);
-        })
-        .catch(function () {
-          loginMsg.textContent = "Нет связи с сервером. Проверьте адрес в ⚙️";
-        })
-        .finally(function () {
-          loginSubmitBtn.disabled = false;
+  // Вход
+  formLogin.addEventListener("submit", function (e) {
+    e.preventDefault();
+    var h = cleanHandle(loginUserInput.value);
+    var p = loginPassInput.value;
+    if (!h) {
+      loginMsg.textContent = "Введите юзернейм после @";
+      return;
+    }
+    if (!p) {
+      loginMsg.textContent = "Введите пароль";
+      return;
+    }
+
+    loginMsg.textContent = "";
+    loginSubmitBtn.disabled = true;
+
+    fetch(serverUrl + "/api/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: "@" + h, password: p })
+    })
+      .then(function (r) {
+        return r.json().then(function (d) {
+          return { ok: r.ok, data: d };
         });
-    });
-  }
-
-  if (formRegister) {
-    formRegister.addEventListener("submit", function (e) {
-      e.preventDefault();
-      var h = cleanHandle(regUserInput.value);
-      var p = regPassInput.value;
-      if (!h) {
-        regMsg.textContent = "Введите юзернейм после @";
-        return;
-      }
-      if (p.length < 8) {
-        regMsg.textContent = "Пароль должен быть не менее 8 символов";
-        return;
-      }
-
-      regMsg.textContent = "";
-      regSubmitBtn.disabled = true;
-
-      fetch(serverUrl + "/api/auth/register", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ username: "@" + h, password: p })
       })
-        .then(function (r) {
-          return r.json().then(function (d) {
-            return { ok: r.ok, data: d };
-          });
-        })
-        .then(function (res) {
-          if (!res.ok) {
-            regMsg.textContent = (res.data && res.data.error) || "Ошибка регистрации";
-            return;
-          }
-          regPassInput.value = "";
-          showMainApp(res.data.username);
-        })
-        .catch(function () {
-          regMsg.textContent = "Нет связи с сервером. Проверьте адрес в ⚙️";
-        })
-        .finally(function () {
-          regSubmitBtn.disabled = false;
+      .then(function (res) {
+        if (!res.ok) {
+          loginMsg.textContent = (res.data && res.data.error) || "Неверный юзернейм или пароль";
+          return;
+        }
+        loginPassInput.value = "";
+        saveAccountSession(res.data.username);
+        showMainApp(res.data.username);
+      })
+      .catch(function () {
+        loginMsg.textContent = "Нет связи с сервером. Проверьте адрес в настройках";
+      })
+      .finally(function () {
+        loginSubmitBtn.disabled = false;
+      });
+  });
+
+  // Регистрация
+  formRegister.addEventListener("submit", function (e) {
+    e.preventDefault();
+    var h = cleanHandle(regUserInput.value);
+    var p = regPassInput.value;
+    if (!h) {
+      regMsg.textContent = "Введите юзернейм после @";
+      return;
+    }
+    if (p.length < 8) {
+      regMsg.textContent = "Пароль должен быть не менее 8 символов";
+      return;
+    }
+
+    regMsg.textContent = "";
+    regSubmitBtn.disabled = true;
+
+    fetch(serverUrl + "/api/auth/register", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: "@" + h, password: p })
+    })
+      .then(function (r) {
+        return r.json().then(function (d) {
+          return { ok: r.ok, data: d };
         });
-    });
-  }
+      })
+      .then(function (res) {
+        if (!res.ok) {
+          regMsg.textContent = (res.data && res.data.error) || "Ошибка регистрации";
+          return;
+        }
+        regPassInput.value = "";
+        saveAccountSession(res.data.username);
+        showMainApp(res.data.username);
+      })
+      .catch(function () {
+        regMsg.textContent = "Нет связи с сервером. Проверьте адрес в настройках";
+      })
+      .finally(function () {
+        regSubmitBtn.disabled = false;
+      });
+  });
 
   function showMainApp(username) {
-    currentUser = username;
+    currentUser = normalizeAtHandle(username);
+    saveAccountSession(currentUser);
     chats = getCachedChats(currentUser);
     activeChat = null;
     lastId = 0;
 
-    currentUserChip.textContent = currentUser;
+    renderHandleElement(currentUserChip, currentUser);
     authScreen.classList.add("hidden");
     mainApp.classList.remove("hidden");
     mainApp.classList.remove("in-room");
@@ -439,7 +599,7 @@ document.addEventListener("DOMContentLoaded", function () {
     }, 2500);
   }
 
-  function clearSessionUi() {
+  function showAuthScreen() {
     if (loopTimer) {
       clearInterval(loopTimer);
       loopTimer = null;
@@ -448,53 +608,133 @@ document.addEventListener("DOMContentLoaded", function () {
     activeChat = null;
     chats = [];
     clearAttach();
-    modalSettings.classList.add("hidden");
+    closeAllModals();
     mainApp.classList.add("hidden");
     authScreen.classList.remove("hidden");
     loginMsg.textContent = "";
     regMsg.textContent = "";
     settingsMsg.textContent = "";
+    renderAuthSavedAccounts();
   }
 
-  if (btnLogout) {
-    btnLogout.addEventListener("click", clearSessionUi);
-  }
+  // Выйти из текущего аккаунта (оставляя сохранённый список для быстрого выбора)
+  btnLogout.addEventListener("click", function () {
+    clearActiveAccountSession();
+    showAuthScreen();
+  });
 
-  if (btnDeleteAccount) {
-    btnDeleteAccount.addEventListener("click", function () {
-      if (!currentUser) return;
-      if (!confirm("Удалить аккаунт " + currentUser + " и все его переписки без возможности восстановления?")) {
-        return;
-      }
-      settingsMsg.textContent = "Удаление...";
-      btnDeleteAccount.disabled = true;
+  // Свап аккаунтов с обязательным вводом пароля
+  btnOpenSwitch.addEventListener("click", function () {
+    closeModal(modalSettings);
+    switchUserInput.value = "";
+    switchPassInput.value = "";
+    switchMsg.textContent = "";
 
-      fetch(serverUrl + "/api/auth/account?username=" + encodeURIComponent(currentUser), {
-        method: "DELETE"
-      })
-        .then(function (r) {
-          return r.json().then(function (d) {
-            return { ok: r.ok, data: d };
-          });
-        })
-        .then(function (res) {
-          if (!res.ok) {
-            settingsMsg.textContent = (res.data && res.data.error) || "Не удалось удалить аккаунт";
-            return;
-          }
-          try {
-            localStorage.removeItem("tlcgram_chats_" + currentUser);
-          } catch (e) {}
-          clearSessionUi();
-        })
-        .catch(function () {
-          settingsMsg.textContent = "Нет связи с сервером";
-        })
-        .finally(function () {
-          btnDeleteAccount.disabled = false;
+    var saved = getSavedAccounts();
+    if (saved.length) {
+      switchSavedWrap.classList.remove("hidden");
+      switchSavedList.innerHTML = "";
+      saved.forEach(function (acc) {
+        var chip = document.createElement("button");
+        chip.type = "button";
+        chip.className = "saved-chip" + (acc === currentUser ? " current" : "");
+        chip.textContent = acc === currentUser ? acc + " (текущий)" : acc;
+        chip.addEventListener("click", function () {
+          switchUserInput.value = cleanHandle(acc);
+          switchPassInput.value = "";
+          switchMsg.textContent = "";
+          switchPassInput.focus();
         });
-    });
-  }
+        switchSavedList.appendChild(chip);
+      });
+    } else {
+      switchSavedWrap.classList.add("hidden");
+      switchSavedList.innerHTML = "";
+    }
+
+    openModal(modalSwitchAccount);
+    switchUserInput.focus();
+  });
+
+  formSwitchAccount.addEventListener("submit", function (e) {
+    e.preventDefault();
+    var h = cleanHandle(switchUserInput.value);
+    var p = switchPassInput.value;
+    if (!h) {
+      switchMsg.textContent = "Введите юзернейм после @";
+      return;
+    }
+    if (!p) {
+      switchMsg.textContent = "Введите пароль от аккаунта";
+      return;
+    }
+
+    switchMsg.textContent = "";
+    btnSwitchSubmit.disabled = true;
+
+    fetch(serverUrl + "/api/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: "@" + h, password: p })
+    })
+      .then(function (r) {
+        return r.json().then(function (d) {
+          return { ok: r.ok, data: d };
+        });
+      })
+      .then(function (res) {
+        if (!res.ok) {
+          switchMsg.textContent = (res.data && res.data.error) || "Неверный @username или пароль";
+          return;
+        }
+        switchPassInput.value = "";
+        closeModal(modalSwitchAccount);
+        showMainApp(res.data.username);
+      })
+      .catch(function () {
+        switchMsg.textContent = "Нет связи с сервером";
+      })
+      .finally(function () {
+        btnSwitchSubmit.disabled = false;
+      });
+  });
+
+  // Удаление аккаунта
+  btnDeleteAccount.addEventListener("click", function () {
+    if (!currentUser) return;
+    var victim = currentUser;
+    if (!confirm("Удалить аккаунт " + victim + " и все его переписки без возможности восстановления?")) {
+      return;
+    }
+    settingsMsg.textContent = "Удаление...";
+    btnDeleteAccount.disabled = true;
+
+    fetch(serverUrl + "/api/auth/account?username=" + encodeURIComponent(victim), {
+      method: "DELETE"
+    })
+      .then(function (r) {
+        return r.json().then(function (d) {
+          return { ok: r.ok, data: d };
+        });
+      })
+      .then(function (res) {
+        if (!res.ok) {
+          settingsMsg.textContent = (res.data && res.data.error) || "Не удалось удалить аккаунт";
+          return;
+        }
+        try {
+          localStorage.removeItem("tlcgram_chats_" + victim);
+        } catch (e) {}
+        removeSavedAccount(victim);
+        showAuthScreen();
+      })
+      .catch(function () {
+        settingsMsg.textContent = "Нет связи с сервером";
+      })
+      .finally(function () {
+        btnDeleteAccount.disabled = false;
+      });
+  });
 
   function syncChats() {
     if (!currentUser) return;
@@ -523,12 +763,27 @@ document.addEventListener("DOMContentLoaded", function () {
       var av = cleanHandle(chat.peer).slice(0, 2) || "@";
       var row = document.createElement("div");
       row.className = "chat-row" + (isAct ? " active" : "");
-      row.innerHTML =
-        '<div class="m3-avatar">' + escapeText(av) + "</div>" +
-        '<div class="chat-row-text">' +
-        '<div class="chat-row-name">' + escapeText(chat.peer) + "</div>" +
-        '<div class="chat-row-sub">Нажмите, чтобы открыть</div>' +
-        "</div>";
+
+      var avatarEl = document.createElement("div");
+      avatarEl.className = "m3-avatar";
+      avatarEl.textContent = av;
+
+      var textBox = document.createElement("div");
+      textBox.className = "chat-row-text";
+
+      var nameEl = document.createElement("div");
+      nameEl.className = "chat-row-name";
+      renderHandleElement(nameEl, chat.peer);
+
+      var subEl = document.createElement("div");
+      subEl.className = "chat-row-sub";
+      subEl.textContent = "Нажмите, чтобы открыть";
+
+      textBox.appendChild(nameEl);
+      textBox.appendChild(subEl);
+      row.appendChild(avatarEl);
+      row.appendChild(textBox);
+
       row.addEventListener("click", function () {
         openRoom(chat);
       });
@@ -547,23 +802,20 @@ document.addEventListener("DOMContentLoaded", function () {
     chatRoom.classList.remove("hidden");
 
     roomAvatar.textContent = cleanHandle(chat.peer).slice(0, 2) || "@";
-    roomPeerName.textContent = chat.peer;
+    renderHandleElement(roomPeerName, chat.peer);
     roomPeerStatus.textContent = "Загрузка...";
     renderChats();
     pollMessages(true);
   }
 
-  var btnBack = document.getElementById("btn-back");
-  if (btnBack) {
-    btnBack.addEventListener("click", function () {
-      mainApp.classList.remove("in-room");
-      activeChat = null;
-      clearAttach();
-      chatRoom.classList.add("hidden");
-      chatPlaceholder.classList.remove("hidden");
-      renderChats();
-    });
-  }
+  document.getElementById("btn-back").addEventListener("click", function () {
+    mainApp.classList.remove("in-room");
+    activeChat = null;
+    clearAttach();
+    chatRoom.classList.add("hidden");
+    chatPlaceholder.classList.remove("hidden");
+    renderChats();
+  });
 
   function pollMessages(forceScroll) {
     if (!activeChat) return;
@@ -615,7 +867,7 @@ document.addEventListener("DOMContentLoaded", function () {
           btnDownloadPhoto.onclick = function () {
             triggerDownload(msg.attachment.dataUrl, msg.attachment.name || "photo.jpg");
           };
-          modalPhoto.classList.remove("hidden");
+          openModal(modalPhoto);
         });
         bubble.appendChild(img);
       } else {
@@ -648,36 +900,67 @@ document.addEventListener("DOMContentLoaded", function () {
     messagesList.appendChild(bubble);
   }
 
+  // Меню скрепки: Камера / Галерея / Файл
   var btnPickFile = document.getElementById("btn-pick-file");
-  if (btnPickFile && filePicker) {
-    btnPickFile.addEventListener("click", function () {
-      filePicker.value = "";
-      filePicker.click();
-    });
+  var btnPickCamera = document.getElementById("btn-pick-camera");
+  var btnPickGallery = document.getElementById("btn-pick-gallery");
+  var btnPickDoc = document.getElementById("btn-pick-doc");
 
-    filePicker.addEventListener("change", function (e) {
+  function closeAttachMenu() {
+    if (attachMenu) attachMenu.classList.remove("open");
+  }
+
+  btnPickFile.addEventListener("click", function (e) {
+    e.stopPropagation();
+    attachMenu.classList.toggle("open");
+  });
+
+  document.addEventListener("click", function (e) {
+    if (attachMenu && !attachMenu.contains(e.target) && e.target !== btnPickFile && !btnPickFile.contains(e.target)) {
+      closeAttachMenu();
+    }
+  });
+
+  btnPickCamera.addEventListener("click", function () {
+    closeAttachMenu();
+    cameraPicker.value = "";
+    cameraPicker.click();
+  });
+
+  btnPickGallery.addEventListener("click", function () {
+    closeAttachMenu();
+    galleryPicker.value = "";
+    galleryPicker.click();
+  });
+
+  btnPickDoc.addEventListener("click", function () {
+    closeAttachMenu();
+    filePicker.value = "";
+    filePicker.click();
+  });
+
+  [cameraPicker, galleryPicker, filePicker].forEach(function (inp) {
+    inp.addEventListener("change", function (e) {
       if (e.target.files && e.target.files[0]) {
         handleFile(e.target.files[0]);
       }
     });
-  }
+  });
 
-  if (msgInput) {
-    msgInput.addEventListener("paste", function (e) {
-      var items = e.clipboardData && e.clipboardData.items;
-      if (!items) return;
-      for (var i = 0; i < items.length; i++) {
-        if (items[i].kind === "file") {
-          var f = items[i].getAsFile();
-          if (f) {
-            e.preventDefault();
-            handleFile(f);
-            return;
-          }
+  msgInput.addEventListener("paste", function (e) {
+    var items = e.clipboardData && e.clipboardData.items;
+    if (!items) return;
+    for (var i = 0; i < items.length; i++) {
+      if (items[i].kind === "file") {
+        var f = items[i].getAsFile();
+        if (f) {
+          e.preventDefault();
+          handleFile(f);
+          return;
         }
       }
-    });
-  }
+    }
+  });
 
   function handleFile(file) {
     var low = String(file.name || "").toLowerCase();
@@ -790,81 +1073,77 @@ document.addEventListener("DOMContentLoaded", function () {
     attachInfo.innerHTML = "";
   }
 
-  var btnClearAttach = document.getElementById("btn-clear-attach");
-  if (btnClearAttach) {
-    btnClearAttach.addEventListener("click", clearAttach);
-  }
+  document.getElementById("btn-clear-attach").addEventListener("click", clearAttach);
 
-  if (composerForm) {
-    composerForm.addEventListener("submit", function (e) {
-      e.preventDefault();
-      if (sending || !activeChat) return;
-      var txt = msgInput.value.trim();
-      if (!txt && !pendingFile) return;
+  composerForm.addEventListener("submit", function (e) {
+    e.preventDefault();
+    if (sending || !activeChat) return;
+    var txt = msgInput.value.trim();
+    if (!txt && !pendingFile) return;
 
-      sending = true;
-      btnSend.disabled = true;
+    sending = true;
+    btnSend.disabled = true;
 
-      var payload = encryptMessage({
-        sender: currentUser,
-        text: txt,
-        time: new Date().toTimeString().slice(0, 5),
-        attachment: pendingFile ? {
-          kind: pendingFile.kind,
-          name: pendingFile.name,
-          size: pendingFile.size,
-          dataUrl: pendingFile.dataUrl
-        } : null
-      }, activeChat.room_id);
+    var payload = encryptMessage({
+      sender: currentUser,
+      text: txt,
+      time: new Date().toTimeString().slice(0, 5),
+      attachment: pendingFile ? {
+        kind: pendingFile.kind,
+        name: pendingFile.name,
+        size: pendingFile.size,
+        dataUrl: pendingFile.dataUrl
+      } : null
+    }, activeChat.room_id);
 
-      fetch(serverUrl + "/api/messages", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          room_id: activeChat.room_id,
-          payload: payload,
-          created_at: Date.now()
-        })
+    fetch(serverUrl + "/api/messages", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        room_id: activeChat.room_id,
+        payload: payload,
+        created_at: Date.now()
       })
-        .then(function (r) {
-          if (!r.ok) throw new Error("send");
-          msgInput.value = "";
-          clearAttach();
-          pollMessages(true);
-        })
-        .catch(function () {
-          alert("Не удалось отправить сообщение.");
-        })
-        .finally(function () {
-          sending = false;
-          btnSend.disabled = false;
-        });
-    });
-  }
+    })
+      .then(function (r) {
+        if (!r.ok) throw new Error("send");
+        msgInput.value = "";
+        clearAttach();
+        pollMessages(true);
+      })
+      .catch(function () {
+        alert("Не удалось отправить сообщение.");
+      })
+      .finally(function () {
+        sending = false;
+        btnSend.disabled = false;
+      });
+  });
 
+  // Настройки
   function openSettings() {
     settingsMsg.textContent = "";
     if (currentUser) {
       settingsUserBox.classList.remove("hidden");
-      settingsUserVal.textContent = currentUser;
+      renderHandleElement(settingsUserVal, currentUser);
+      btnOpenSwitch.classList.remove("hidden");
       btnLogout.classList.remove("hidden");
       btnDeleteAccount.classList.remove("hidden");
     } else {
       settingsUserBox.classList.add("hidden");
+      btnOpenSwitch.classList.add("hidden");
       btnLogout.classList.add("hidden");
       btnDeleteAccount.classList.add("hidden");
     }
     settingsServerInput.value = serverUrl;
     pingDot.classList.remove("ok");
     pingText.textContent = "Проверка...";
-    modalSettings.classList.remove("hidden");
+    openModal(modalSettings);
     checkPing(serverUrl);
   }
 
-  var openSettingsAuth = document.getElementById("open-settings-auth");
-  var openSettingsApp = document.getElementById("open-settings-app");
-  if (openSettingsAuth) openSettingsAuth.addEventListener("click", openSettings);
-  if (openSettingsApp) openSettingsApp.addEventListener("click", openSettings);
+  document.getElementById("open-settings-auth").addEventListener("click", openSettings);
+  document.getElementById("open-settings-app").addEventListener("click", openSettings);
 
   function checkPing(url) {
     return fetch(url + "/api/ping")
@@ -881,29 +1160,24 @@ document.addEventListener("DOMContentLoaded", function () {
       });
   }
 
-  var btnSaveSettings = document.getElementById("btn-save-settings");
-  if (btnSaveSettings) {
-    btnSaveSettings.addEventListener("click", function () {
-      serverUrl = setServerUrl(settingsServerInput.value || DEFAULT_SERVER);
-      settingsServerInput.value = serverUrl;
-      checkPing(serverUrl).then(function (ok) {
-        if (ok && currentUser) syncChats();
-        setTimeout(function () {
-          modalSettings.classList.add("hidden");
-        }, 250);
-      });
+  document.getElementById("btn-save-settings").addEventListener("click", function () {
+    serverUrl = setServerUrl(settingsServerInput.value || DEFAULT_SERVER);
+    settingsServerInput.value = serverUrl;
+    checkPing(serverUrl).then(function (ok) {
+      if (ok && currentUser) syncChats();
+      setTimeout(function () {
+        closeModal(modalSettings);
+      }, 220);
     });
-  }
+  });
 
-  var btnNewChat = document.getElementById("btn-new-chat");
-  if (btnNewChat) {
-    btnNewChat.addEventListener("click", function () {
-      newChatUserInput.value = "";
-      newChatMsg.textContent = "";
-      modalNewChat.classList.remove("hidden");
-      newChatUserInput.focus();
-    });
-  }
+  // Новый чат по @username
+  document.getElementById("btn-new-chat").addEventListener("click", function () {
+    newChatUserInput.value = "";
+    newChatMsg.textContent = "";
+    openModal(modalNewChat);
+    newChatUserInput.focus();
+  });
 
   function submitNewChat() {
     var peerHandle = cleanHandle(newChatUserInput.value);
@@ -931,7 +1205,7 @@ document.addEventListener("DOMContentLoaded", function () {
           newChatMsg.textContent = (res.data && res.data.error) || "Пользователь не найден";
           return;
         }
-        modalNewChat.classList.add("hidden");
+        closeModal(modalNewChat);
         syncChats();
         openRoom(res.data.chat);
       })
@@ -940,60 +1214,66 @@ document.addEventListener("DOMContentLoaded", function () {
       });
   }
 
-  var btnCreateChat = document.getElementById("btn-create-chat");
-  if (btnCreateChat) {
-    btnCreateChat.addEventListener("click", submitNewChat);
-  }
-  if (newChatUserInput) {
-    newChatUserInput.addEventListener("keydown", function (e) {
-      if (e.key === "Enter") {
-        e.preventDefault();
-        submitNewChat();
-      }
-    });
-  }
+  document.getElementById("btn-create-chat").addEventListener("click", submitNewChat);
+  newChatUserInput.addEventListener("keydown", function (e) {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      submitNewChat();
+    }
+  });
 
-  var btnClearRoom = document.getElementById("btn-clear-room");
-  if (btnClearRoom) {
-    btnClearRoom.addEventListener("click", function () {
-      if (!activeChat) return;
-      var roomToDelete = activeChat.room_id;
-      var peerName = activeChat.peer;
-      if (!confirm("Удалить переписку с " + peerName + "?")) return;
+  // Удаление переписки целиком
+  document.getElementById("btn-clear-room").addEventListener("click", function () {
+    if (!activeChat) return;
+    var roomToDelete = activeChat.room_id;
+    var peerName = activeChat.peer;
+    if (!confirm("Удалить переписку с " + peerName + "?")) return;
 
-      fetch(serverUrl + "/api/chats?room_id=" + encodeURIComponent(roomToDelete), {
-        method: "DELETE"
+    fetch(serverUrl + "/api/chats?room_id=" + encodeURIComponent(roomToDelete), {
+      method: "DELETE"
+    })
+      .then(function (r) {
+        if (!r.ok) throw new Error("delete_chat");
+        return r.json();
       })
-        .then(function (r) {
-          if (!r.ok) throw new Error("delete_chat");
-          return r.json();
-        })
-        .then(function () {
-          chats = chats.filter(function (c) {
-            return c.room_id !== roomToDelete;
-          });
-          saveCachedChats(currentUser, chats);
-          activeChat = null;
-          lastId = 0;
-          clearAttach();
-          messagesList.innerHTML = "";
-          mainApp.classList.remove("in-room");
-          chatRoom.classList.add("hidden");
-          chatPlaceholder.classList.remove("hidden");
-          renderChats();
-        })
-        .catch(function () {
-          alert("Не удалось удалить переписку.");
+      .then(function () {
+        chats = chats.filter(function (c) {
+          return c.room_id !== roomToDelete;
         });
-    });
-  }
+        saveCachedChats(currentUser, chats);
+        activeChat = null;
+        lastId = 0;
+        clearAttach();
+        messagesList.innerHTML = "";
+        mainApp.classList.remove("in-room");
+        chatRoom.classList.add("hidden");
+        chatPlaceholder.classList.remove("hidden");
+        renderChats();
+      })
+      .catch(function () {
+        alert("Не удалось удалить переписку.");
+      });
+  });
 
   document.querySelectorAll(".btn-close-modal").forEach(function (btn) {
     btn.addEventListener("click", function () {
-      resetPhotoTransform();
-      modalSettings.classList.add("hidden");
-      modalNewChat.classList.add("hidden");
-      modalPhoto.classList.add("hidden");
+      var backdrop = btn.closest(".m3-backdrop");
+      if (backdrop === modalPhoto) {
+        resetPhotoTransform();
+      }
+      closeModal(backdrop);
+    });
+  });
+
+  // Закрытие модалки по клику на затемнённый фон
+  document.querySelectorAll(".m3-backdrop").forEach(function (backdrop) {
+    backdrop.addEventListener("click", function (e) {
+      if (e.target === backdrop) {
+        if (backdrop === modalPhoto) {
+          resetPhotoTransform();
+        }
+        closeModal(backdrop);
+      }
     });
   });
 
@@ -1006,6 +1286,11 @@ document.addEventListener("DOMContentLoaded", function () {
     document.body.removeChild(a);
   }
 
-  authScreen.classList.remove("hidden");
-  mainApp.classList.add("hidden");
+  // Старт: если браузер помнит активный аккаунт — сразу заходим в него
+  var rememberedUser = getActiveAccount();
+  if (rememberedUser) {
+    showMainApp(rememberedUser);
+  } else {
+    showAuthScreen();
+  }
 });
