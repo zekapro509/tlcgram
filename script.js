@@ -957,13 +957,34 @@ document.addEventListener("DOMContentLoaded", function () {
   if (btnClearRoom) {
     btnClearRoom.addEventListener("click", function () {
       if (!activeChat) return;
-      if (!confirm("Очистить переписку с " + activeChat.peer + "?")) return;
-      fetch(serverUrl + "/api/messages?room_id=" + encodeURIComponent(activeChat.room_id), {
+      var roomToDelete = activeChat.room_id;
+      var peerName = activeChat.peer;
+      if (!confirm("Удалить переписку с " + peerName + "?")) return;
+
+      fetch(serverUrl + "/api/chats?room_id=" + encodeURIComponent(roomToDelete), {
         method: "DELETE"
-      }).then(function () {
-        lastId = 0;
-        messagesList.innerHTML = "";
-      });
+      })
+        .then(function (r) {
+          if (!r.ok) throw new Error("delete_chat");
+          return r.json();
+        })
+        .then(function () {
+          chats = chats.filter(function (c) {
+            return c.room_id !== roomToDelete;
+          });
+          saveCachedChats(currentUser, chats);
+          activeChat = null;
+          lastId = 0;
+          clearAttach();
+          messagesList.innerHTML = "";
+          mainApp.classList.remove("in-room");
+          chatRoom.classList.add("hidden");
+          chatPlaceholder.classList.remove("hidden");
+          renderChats();
+        })
+        .catch(function () {
+          alert("Не удалось удалить переписку.");
+        });
     });
   }
 
