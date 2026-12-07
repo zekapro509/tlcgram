@@ -60,15 +60,14 @@
 
       <div id="chats-container" class="chats-container"></div>
 
-      <!-- Плавающие кнопки: лупа поиска выше карандаша -->
       <div id="fab-menu" class="fab-menu">
         <button type="button" id="fab-opt-dm" class="fab-menu-item"><span data-icon="user"></span><span>Написать пользователю</span></button>
         <button type="button" id="fab-opt-group" class="fab-menu-item"><span data-icon="users"></span><span>Создать группу</span></button>
         <button type="button" id="fab-opt-channel" class="fab-menu-item"><span data-icon="speaker"></span><span>Создать канал</span></button>
       </div>
 
-      <button type="button" id="btn-fab-search" class="tg-fab-search" title="Поиск людей, каналов и групп" data-icon="search"></button>
-      <button type="button" id="btn-fab-compose" class="tg-fab-pencil" title="Новое сообщение / канал / группа" data-icon="pencil"></button>
+      <button type="button" id="btn-fab-search" class="tg-fab-search" title="Поиск" data-icon="search"></button>
+      <button type="button" id="btn-fab-compose" class="tg-fab-pencil" title="Создать" data-icon="pencil"></button>
     </aside>
 
     <main class="chat-panel">
@@ -90,7 +89,6 @@
             </div>
           </div>
           <div class="room-head-actions">
-            <button type="button" id="btn-room-info" class="m3-icon" title="Профиль" data-icon="info"></button>
             <button type="button" id="btn-clear-room" class="m3-icon" title="Удалить переписку" data-icon="trash"></button>
           </div>
         </header>
@@ -111,15 +109,15 @@
           <button type="button" id="btn-clear-attach" class="m3-icon" title="Убрать файл" data-icon="close"></button>
         </div>
 
+        <!-- Плашка канала / вступления по центру -->
         <div id="channel-readonly-bar" class="channel-readonly-bar hidden">
-          <span>Публикации доступны только владельцу канала</span>
-          <button type="button" id="btn-channel-bar-unsub" class="btn-unsubscribe-text">Отписаться</button>
+          <button type="button" id="btn-channel-bar-action" class="btn-unsubscribe-text">Отписаться</button>
         </div>
 
         <form id="composer-form" class="composer-form">
           <input type="file" id="camera-picker" accept="image/*" capture="environment" class="hidden" />
           <input type="file" id="gallery-picker" accept="image/*" class="hidden" />
-          <input type="file" id="file-picker" class="hidden" />
+          <input type="file" id="file-picker" accept="application/*,text/*,audio/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.odt,.ods,.odp,.txt,.rtf,.csv,.tsv,.json,.xml,.yaml,.yml,.md,.log,.ini,.cfg,.conf,.zip,.rar,.7z,.tar,.gz,.bz2,.xz,.apk,.exe,.msi,.dmg,.iso,.bin,.db,.sqlite,.sql,.py,.js,.jsx,.tsx,.html,.htm,.css,.scss,.c,.cpp,.h,.hpp,.cs,.java,.kt,.go,.rs,.php,.rb,.sh,.bat,.ps1,.mp3,.wav,.flac,.aac,.m4a,.opus,.wma,.ttf,.otf,.woff,.woff2" class="hidden" />
 
           <div id="attach-menu" class="attach-menu">
             <button type="button" id="btn-pick-camera" class="attach-menu-item"><span data-icon="camera"></span><span>Камера</span></button>
@@ -162,7 +160,7 @@
     </div>
   </div>
 
-  <!-- Модалка глобального поиска (лупа) -->
+  <!-- Модалка поиска (лупа) -->
   <div id="modal-search" class="m3-backdrop">
     <div class="m3-dialog">
       <div class="dialog-head">
@@ -172,14 +170,14 @@
       <div class="dialog-body">
         <div class="m3-at-box">
           <span class="at-sign">@</span>
-          <input type="text" id="global-search-input" placeholder="Имя, @username, канал или группа..." autocomplete="off" />
+          <input type="text" id="global-search-input" placeholder="Введите @username, канал или группу..." autocomplete="off" />
         </div>
         <div id="global-search-results" class="forward-chats-list"></div>
       </div>
     </div>
   </div>
 
-  <!-- Единая модалка профиля (пользователь / канал / группа) -->
+  <!-- Модалка профиля (пользователь / канал / группа) -->
   <div id="modal-room-info" class="m3-backdrop">
     <div class="m3-dialog">
       <div class="dialog-head">
@@ -384,11 +382,11 @@
     </div>
   </div>
 
-  <!-- Модалка галочки -->
+  <!-- Модалка галочки (галочка в конце после @username) -->
   <div id="modal-badge" class="m3-backdrop">
     <div class="m3-dialog badge-dialog">
       <div class="dialog-head">
-        <div class="badge-modal-title"><span data-icon="checkCircle"></span><span id="badge-modal-user">@username</span></div>
+        <div class="badge-modal-title"><span id="badge-modal-user">@username</span><span data-icon="checkCircle"></span></div>
         <button type="button" class="m3-icon btn-close-modal" data-icon="close"></button>
       </div>
       <p id="badge-modal-text" class="badge-modal-text"></p>
