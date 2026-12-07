@@ -17,6 +17,7 @@
   --outline: #8e9099;
   --border: #44474e;
   --err: #ffb4ab;
+  --err-red: #ff6b6b;
   --err-cont: #93000a;
   --on-err-cont: #ffdad6;
   --ok: #82d996;
@@ -272,6 +273,7 @@ button, a, input, textarea, select, [role="button"] {
 }
 
 .sidebar {
+  position: relative;
   width: 340px;
   height: 100%;
   min-height: 0;
@@ -282,10 +284,10 @@ button, a, input, textarea, select, [role="button"] {
 }
 
 .sidebar-top {
-  padding: 16px 16px 12px;
+  padding: 16px 16px 10px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
   flex-shrink: 0;
 }
 
@@ -315,15 +317,76 @@ button, a, input, textarea, select, [role="button"] {
   min-width: 0;
 }
 
-.m3-fab {
-  height: 50px;
+/* Плавающий карандаш как в Telegram */
+.tg-fab-pencil {
+  position: absolute;
+  right: 18px;
+  bottom: 20px;
+  width: 56px;
+  height: 56px;
   border: none;
-  border-radius: 16px;
-  background: var(--primary-cont);
-  color: var(--on-primary-cont);
-  font-size: 14px;
-  font-weight: 600;
+  border-radius: 9999px;
+  background: var(--primary);
+  color: var(--on-primary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   cursor: pointer;
+  z-index: 30;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.42);
+  transition: transform 0.16s cubic-bezier(0.2, 0, 0, 1), background-color 0.16s ease;
+}
+
+.tg-fab-pencil:active {
+  transform: scale(0.92);
+}
+
+.fab-menu {
+  position: absolute;
+  right: 18px;
+  bottom: 86px;
+  background: var(--surf-high);
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 225px;
+  z-index: 35;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(10px) scale(0.94);
+  transform-origin: bottom right;
+  transition: opacity 0.18s ease, transform 0.18s cubic-bezier(0.2, 0, 0, 1), visibility 0.18s ease;
+}
+
+.fab-menu.open {
+  opacity: 1;
+  visibility: visible;
+  transform: translateY(0) scale(1);
+}
+
+.fab-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  height: 44px;
+  padding: 0 14px;
+  border: none;
+  border-radius: 14px;
+  background: transparent;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+  text-align: left;
+}
+
+.fab-menu-item:hover {
+  background: var(--surf-highest);
 }
 
 .m3-icon {
@@ -350,7 +413,7 @@ button, a, input, textarea, select, [role="button"] {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 4px 12px 16px;
+  padding: 4px 12px 92px;
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -420,9 +483,20 @@ button, a, input, textarea, select, [role="button"] {
 .chat-row-name {
   display: flex;
   align-items: center;
+  gap: 6px;
   font-size: 15px;
   font-weight: 600;
   min-width: 0;
+}
+
+.kind-pill {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 9999px;
+  background: var(--surf-highest);
+  color: var(--primary);
+  flex-shrink: 0;
 }
 
 .chat-row-sub {
@@ -486,6 +560,7 @@ button, a, input, textarea, select, [role="button"] {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
   flex-shrink: 0;
 }
 
@@ -494,6 +569,15 @@ button, a, input, textarea, select, [role="button"] {
   align-items: center;
   gap: 10px;
   min-width: 0;
+  flex: 1;
+  cursor: pointer;
+}
+
+.room-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
 }
 
 .room-peer-info {
@@ -530,6 +614,22 @@ button, a, input, textarea, select, [role="button"] {
   gap: 8px;
 }
 
+/* Анимация отправки сообщения */
+@keyframes msgSendPop {
+  0% {
+    opacity: 0;
+    transform: translateY(14px) scale(0.92);
+  }
+  70% {
+    opacity: 1;
+    transform: translateY(-2px) scale(1.01);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
 .msg-bubble {
   max-width: 75%;
   padding: 10px 14px 8px;
@@ -539,6 +639,10 @@ button, a, input, textarea, select, [role="button"] {
   word-wrap: break-word;
   user-select: none;
   transition: transform 0.14s ease, background-color 0.25s ease;
+}
+
+.msg-bubble.msg-animate-send {
+  animation: msgSendPop 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .msg-bubble.holding {
@@ -561,6 +665,30 @@ button, a, input, textarea, select, [role="button"] {
   background: var(--surf-high);
   color: var(--text);
   border-bottom-left-radius: 6px;
+}
+
+/* Широкие посты в каналах (как в Telegram) */
+.msg-bubble.channel-post {
+  align-self: stretch;
+  width: 100%;
+  max-width: 100%;
+  background: var(--surf-high);
+  color: var(--text);
+  border-radius: 18px;
+  padding: 12px 16px 10px;
+}
+
+.msg-bubble.channel-post .msg-img {
+  max-height: 420px;
+  width: 100%;
+  object-fit: cover;
+}
+
+.msg-group-author {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--primary);
+  margin-bottom: 4px;
 }
 
 .msg-bubble.err {
@@ -760,6 +888,54 @@ button, a, input, textarea, select, [role="button"] {
   color: var(--primary);
 }
 
+/* Нижняя плашка подписчика канала */
+.channel-readonly-bar {
+  background: var(--surf-low);
+  border-top: 1px solid var(--border);
+  padding: 12px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.btn-unsubscribe-text {
+  border: none;
+  background: transparent;
+  color: var(--err-red) !important;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.unsub-footer-box {
+  margin-top: 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  justify-content: center;
+}
+
+.btn-unsubscribe-red {
+  width: 100%;
+  height: 42px;
+  border: none;
+  border-radius: 9999px;
+  background: rgba(255, 107, 107, 0.14);
+  color: var(--err-red) !important;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.btn-unsubscribe-red:hover {
+  background: rgba(255, 107, 107, 0.22);
+}
+
 .composer-form {
   position: relative;
   padding: 10px 12px;
@@ -869,6 +1045,11 @@ button, a, input, textarea, select, [role="button"] {
   justify-content: center;
   cursor: pointer;
   flex-shrink: 0;
+  transition: transform 0.16s cubic-bezier(0.2, 0, 0, 1);
+}
+
+.m3-send:active {
+  transform: scale(0.88);
 }
 
 /* Контекстное меню сообщения при зажатии */
@@ -1005,7 +1186,7 @@ button, a, input, textarea, select, [role="button"] {
   gap: 10px;
 }
 
-/* Карточка профиля и аватарки в настройках */
+/* Карточка профиля и аватарки в настройках и инфо о канале/группе */
 .settings-profile-card {
   display: flex;
   align-items: center;
@@ -1026,13 +1207,51 @@ button, a, input, textarea, select, [role="button"] {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
 }
 
 .settings-profile-info strong {
   display: inline-flex;
   align-items: center;
   font-size: 15px;
+  color: var(--primary);
+}
+
+.info-title-main {
+  font-size: 16px !important;
+  color: var(--text) !important;
+}
+
+.info-handle-sub {
+  font-size: 13px;
+  color: var(--primary);
+}
+
+.info-count-sub {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.info-members-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 180px;
+  overflow-y: auto;
+}
+
+.info-member-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 10px;
+  border-radius: 12px;
+  background: var(--surf);
+  font-size: 13px;
+}
+
+.info-member-role {
+  font-size: 11px;
   color: var(--primary);
 }
 
@@ -1050,7 +1269,7 @@ button, a, input, textarea, select, [role="button"] {
   font-size: 12px;
 }
 
-/* Редактор круглой аватарки (как в Telegram) */
+/* Редактор круглой аватарки */
 .avatar-crop-dialog {
   max-width: 380px;
 }
@@ -1305,5 +1524,8 @@ button, a, input, textarea, select, [role="button"] {
   }
   .msg-bubble {
     max-width: 85%;
+  }
+  .msg-bubble.channel-post {
+    max-width: 100%;
   }
 }
