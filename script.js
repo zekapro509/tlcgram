@@ -41,7 +41,7 @@ document.addEventListener("DOMContentLoaded", function () {
     } catch (e) {}
   }
 
-  // Простое надёжное шифрование сообщений в браузере на базе ключа комнаты
+  // Шифрование сообщений в браузере на базе ключа комнаты
   function deriveRoomKey(roomId) {
     var seed = "tlcgram_key::" + String(roomId || "");
     var h = new Uint8Array(32);
@@ -152,6 +152,8 @@ document.addEventListener("DOMContentLoaded", function () {
   var pingDot = document.getElementById("ping-dot");
   var pingText = document.getElementById("ping-text");
   var btnLogout = document.getElementById("btn-logout");
+  var btnDeleteAccount = document.getElementById("btn-delete-account");
+  var settingsMsg = document.getElementById("settings-msg");
 
   var modalNewChat = document.getElementById("modal-new-chat");
   var newChatUserInput = document.getElementById("new-chat-user");
@@ -159,7 +161,9 @@ document.addEventListener("DOMContentLoaded", function () {
 
   var modalPhoto = document.getElementById("modal-photo");
   var photoTitle = document.getElementById("photo-title");
+  var photoStage = document.getElementById("photo-stage");
   var photoPreviewImg = document.getElementById("photo-preview-img");
+  var btnResetZoom = document.getElementById("btn-reset-zoom");
   var btnDownloadPhoto = document.getElementById("btn-download-photo");
 
   // Состояние
@@ -186,6 +190,112 @@ document.addEventListener("DOMContentLoaded", function () {
     if (n < 1024 * 1024) return (n / 1024).toFixed(1) + " КБ";
     return (n / (1024 * 1024)).toFixed(2) + " МБ";
   }
+
+  // Зуминг фото двумя пальцами (pinch-to-zoom) + перетаскивание + двойной тап
+  var zoomScale = 1;
+  var panX = 0;
+  var panY = 0;
+  var pinchStartDist = 0;
+  var pinchStartScale = 1;
+  var dragStartX = 0;
+  var dragStartY = 0;
+  var dragOriginX = 0;
+  var dragOriginY = 0;
+  var isDragging = false;
+  var lastTapTime = 0;
+
+  function applyPhotoTransform() {
+    photoPreviewImg.style.transform = "translate(" + panX + "px, " + panY + "px) scale(" + zoomScale + ")";
+  }
+
+  function resetPhotoTransform() {
+    zoomScale = 1;
+    panX = 0;
+    panY = 0;
+    applyPhotoTransform();
+  }
+
+  function clampZoom(val) {
+    if (val < 1) return 1;
+    if (val > 6) return 6;
+    return val;
+  }
+
+  function getTouchDistance(t1, t2) {
+    var dx = t1.clientX - t2.clientX;
+    var dy = t1.clientY - t2.clientY;
+    return Math.sqrt(dx * dx + dy * dy);
+  }
+
+  btnResetZoom.addEventListener("click", resetPhotoTransform);
+
+  photoStage.addEventListener("touchstart", function (e) {
+    if (e.touches.length === 2) {
+      e.preventDefault();
+      isDragging = false;
+      pinchStartDist = getTouchDistance(e.touches[0], e.touches[1]);
+      pinchStartScale = zoomScale;
+    } else if (e.touches.length === 1) {
+      var now = Date.now();
+      if (now - lastTapTime < 300) {
+        if (zoomScale > 1) {
+          resetPhotoTransform();
+        } else {
+          zoomScale = 2.5;
+          applyPhotoTransform();
+        }
+        lastTapTime = 0;
+        return;
+      }
+      lastTapTime = now;
+
+      if (zoomScale > 1) {
+        isDragging = true;
+        dragStartX = e.touches[0].clientX;
+        dragStartY = e.touches[0].clientY;
+        dragOriginX = panX;
+        dragOriginY = panY;
+      }
+    }
+  }, { passive: false });
+
+  photoStage.addEventListener("touchmove", function (e) {
+    if (e.touches.length === 2 && pinchStartDist > 0) {
+      e.preventDefault();
+      var dist = getTouchDistance(e.touches[0], e.touches[1]);
+      zoomScale = clampZoom(pinchStartScale * (dist / pinchStartDist));
+      if (zoomScale === 1) {
+        panX = 0;
+        panY = 0;
+      }
+      applyPhotoTransform();
+    } else if (e.touches.length === 1 && isDragging && zoomScale > 1) {
+      e.preventDefault();
+      panX = dragOriginX + (e.touches[0].clientX - dragStartX);
+      panY = dragOriginY + (e.touches[0].clientY - dragStartY);
+      applyPhotoTransform();
+    }
+  }, { passive: false });
+
+  photoStage.addEventListener("touchend", function (e) {
+    if (e.touches.length < 2) {
+      pinchStartDist = 0;
+    }
+    if (e.touches.length === 0) {
+      isDragging = false;
+    }
+  });
+
+  photoStage.addEventListener("wheel", function (e) {
+    e.preventDefault();
+    var step = e.deltaY < 0 ? 0.25 : -0.25;
+    zoomScale = clampZoom(zoomScale + step);
+    if (zoomScale === 1) {
+      panX = 0;
+      panY = 0;
+    }
+    applyPhotoTransform();
+  }, { passive: false });
 
   // Автофильтр полей с @
   [loginUserInput, regUserInput, newChatUserInput].forEach(function (inp) {
@@ -324,7 +434,7 @@ document.addEventListener("DOMContentLoaded", function () {
     }, 2500);
   }
 
-  function logoutToAuth() {
+  function clearSessionUi() {
     if (loopTimer) {
       clearInterval(loopTimer);
       loopTimer = null;
@@ -338,9 +448,44 @@ document.addEventListener("DOMContentLoaded", function () {
     authScreen.classList.remove("hidden");
     loginMsg.textContent = "";
     regMsg.textContent = "";
+    settingsMsg.textContent = "";
   }
 
-  btnLogout.addEventListener("click", logoutToAuth);
+  btnLogout.addEventListener("click", clearSessionUi);
+
+  btnDeleteAccount.addEventListener("click", function () {
+    if (!currentUser) return;
+    if (!confirm("Удалить аккаунт " + currentUser + " и все его переписки без возможности восстановления?")) {
+      return;
+    }
+    settingsMsg.textContent = "Удаление...";
+    btnDeleteAccount.disabled = true;
+
+    fetch(serverUrl + "/api/auth/account?username=" + encodeURIComponent(currentUser), {
+      method: "DELETE"
+    })
+      .then(function (r) {
+        return r.json().then(function (d) {
+          return { ok: r.ok, data: d };
+        });
+      })
+      .then(function (res) {
+        if (!res.ok) {
+          settingsMsg.textContent = (res.data && res.data.error) || "Не удалось удалить аккаунт";
+          return;
+        }
+        try {
+          localStorage.removeItem("tlcgram_chats_" + currentUser);
+        } catch (e) {}
+        clearSessionUi();
+      })
+      .catch(function () {
+        settingsMsg.textContent = "Нет связи с сервером";
+      })
+      .finally(function () {
+        btnDeleteAccount.disabled = false;
+      });
+  });
 
   function syncChats() {
     if (!currentUser) return;
@@ -452,6 +597,7 @@ document.addEventListener("DOMContentLoaded", function () {
         img.className = "msg-img";
         img.src = msg.attachment.dataUrl;
         img.addEventListener("click", function () {
+          resetPhotoTransform();
           photoPreviewImg.src = msg.attachment.dataUrl;
           photoTitle.textContent = (msg.attachment.name || "Фото") + " (" + formatSize(msg.attachment.size) + ")";
           btnDownloadPhoto.onclick = function () {
@@ -677,13 +823,16 @@ document.addEventListener("DOMContentLoaded", function () {
 
   // Настройки
   function openSettings() {
+    settingsMsg.textContent = "";
     if (currentUser) {
       settingsUserBox.classList.remove("hidden");
       settingsUserVal.textContent = currentUser;
       btnLogout.classList.remove("hidden");
+      btnDeleteAccount.classList.remove("hidden");
     } else {
       settingsUserBox.classList.add("hidden");
       btnLogout.classList.add("hidden");
+      btnDeleteAccount.classList.add("hidden");
     }
     settingsServerInput.value = serverUrl;
     pingDot.classList.remove("ok");
@@ -785,6 +934,7 @@ document.addEventListener("DOMContentLoaded", function () {
 
   document.querySelectorAll(".btn-close-modal").forEach(function (btn) {
     btn.addEventListener("click", function () {
+      resetPhotoTransform();
       modalSettings.classList.add("hidden");
       modalNewChat.classList.add("hidden");
       modalPhoto.classList.add("hidden");
