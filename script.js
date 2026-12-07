@@ -6,8 +6,8 @@ document.addEventListener("DOMContentLoaded", function () {
 
   // Эксклюзивные галочки только для этих двух аккаунтов
   var SPECIAL_BADGES = {
-    "@zekapro509": "@zekapro509 является жопой команды tlcgram.",
-    "@tlczekapro509": "@tlczekapro509 является тестовым аккаунтом tlcgram."
+    "@zekapro509": "@zekapro509 является жопой команды разработчиков tlcgram.",
+    "@tlczekapro509": "@tlczekapro509 является тестовым аккаунтом разработчиков tlcgram."
   };
 
   function cleanHandle(raw) {
