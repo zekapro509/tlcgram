@@ -25,6 +25,7 @@ document.addEventListener("DOMContentLoaded", function () {
     clip: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"></path></svg>',
     send: '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M3.4 20.4l17.45-7.48a1 1 0 0 0 0-1.84L3.4 3.6a.993.993 0 0 0-1.39.91L2 9.12c0 .5.37.93.87.99L17 12 2.87 13.88c-.5.07-.87.5-.87 1l.01 4.61c0 .71.73 1.2 1.39.91z"/></svg>',
     reply: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 17 4 12 9 7"></polyline><path d="M20 18v-2a4 4 0 0 0-4-4H4"></path></svg>',
+    copy: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>',
     forward: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 17 20 12 15 7"></polyline><path d="M4 18v-2a4 4 0 0 1 4-4h12"></path></svg>',
     checkCircle: '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>',
     singleCheck: '<svg viewBox="0 0 16 14" width="14" height="12" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="2.5 7.5 6 11 13.5 3"></polyline></svg>',
@@ -41,6 +42,31 @@ document.addEventListener("DOMContentLoaded", function () {
   var cleanSlug = function (r) { return String(r || "").replace(/^@+/, "").replace(/[^a-zA-Z0-9_а-яА-ЯёЁ]/g, ""); };
   var normAt = function (r) { var h = cleanHandle(r); return h ? "@" + h : ""; };
   var isReserved = function (r) { var h = cleanHandle(r); return h.indexOf("channel") === 0 || h.indexOf("group") === 0; };
+
+  function copyTextToClipboard(text) {
+    var str = String(text || "");
+    if (!str) return;
+    if (navigator.clipboard && window.isSecureContext) {
+      navigator.clipboard.writeText(str).catch(function () {
+        fallbackCopyText(str);
+      });
+    } else {
+      fallbackCopyText(str);
+    }
+  }
+
+  function fallbackCopyText(str) {
+    var ta = document.createElement("textarea");
+    ta.value = str;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    ta.style.left = "-9999px";
+    document.body.appendChild(ta);
+    ta.select();
+    try { document.execCommand("copy"); } catch (e) {}
+    document.body.removeChild(ta);
+  }
 
   function api(path, opts) {
     opts = opts || {};
@@ -712,6 +738,7 @@ document.addEventListener("DOMContentLoaded", function () {
   var roomMessagesMap = {}, pendingFile = null, replyTarget = null, editTarget = null;
   var contextTargetMsg = null, forwardTargetMsg = null, chatToDeleteTarget = null;
   var creatingCommunityKind = "group", cropTargetMode = "profile", sending = false, loopTimer = null;
+  var closeRoomTimer = null;
 
   // ==========================================
   // ИЕРАРХИЧЕСКАЯ НАВИГАЦИЯ (КНОПКА «НАЗАД» НА ANDROID / ПК / В БРАУЗЕРЕ)
@@ -758,11 +785,27 @@ document.addEventListener("DOMContentLoaded", function () {
   }
 
   function closeRoomUI() {
-    $("main-app").classList.remove("in-room");
+    var roomEl = $("chat-room");
     activeChat = null;
-    $("chat-room").classList.add("hidden");
-    $("chat-placeholder").classList.remove("hidden");
+    if (closeRoomTimer) {
+      clearTimeout(closeRoomTimer);
+      closeRoomTimer = null;
+    }
+    if (roomEl.classList.contains("hidden")) {
+      $("main-app").classList.remove("in-room");
+      $("chat-placeholder").classList.remove("hidden");
+      renderChats();
+      return;
+    }
+    roomEl.classList.add("closing");
     renderChats();
+    closeRoomTimer = setTimeout(function () {
+      closeRoomTimer = null;
+      roomEl.classList.remove("closing");
+      roomEl.classList.add("hidden");
+      $("main-app").classList.remove("in-room");
+      $("chat-placeholder").classList.remove("hidden");
+    }, 200);
   }
 
   function applyCloseLayerUI(layer) {
@@ -1056,8 +1099,15 @@ document.addEventListener("DOMContentLoaded", function () {
 
         var ml = $("info-members-list"); ml.innerHTML = "";
         (d.members || []).forEach(function (m) {
-          var r = document.createElement("div"); r.className = "info-member-row";
-          r.innerHTML = "<span>" + m.username + '</span><span class="info-member-role">' + (m.username === d.owner ? "владелец" : (kind === "channel" ? "подписчик" : "участник")) + "</span>";
+          var r = document.createElement("div");
+          r.className = "info-member-row";
+          var uSpan = document.createElement("span");
+          uSpan.textContent = m.username || "";
+          var roleSpan = document.createElement("span");
+          roleSpan.className = "info-member-role";
+          roleSpan.textContent = m.username === d.owner ? "владелец" : (kind === "channel" ? "подписчик" : "участник");
+          r.appendChild(uSpan);
+          r.appendChild(roleSpan);
           ml.appendChild(r);
         });
       });
@@ -1179,8 +1229,8 @@ document.addEventListener("DOMContentLoaded", function () {
       toggleCommunitySubscription(chat, false);
       if (activeChat && activeChat.room_id === chat.room_id) {
         lastId = 0; roomMessagesMap = {};
-        if (!removeNavLayer("room")) closeRoomUI();
-        else closeRoomUI();
+        removeNavLayer("room");
+        closeRoomUI();
       }
       return;
     }
@@ -1317,6 +1367,7 @@ document.addEventListener("DOMContentLoaded", function () {
 
   function showMainApp(username) {
     closeAllModals();
+    if (closeRoomTimer) { clearTimeout(closeRoomTimer); closeRoomTimer = null; }
     currentUser = normAt(username);
     saveSession(currentUser);
     if (!myPrivKey) {
@@ -1335,6 +1386,7 @@ document.addEventListener("DOMContentLoaded", function () {
     renderHandle($("current-user-chip"), currentUser);
     $("auth-screen").classList.add("hidden");
     $("main-app").classList.remove("hidden", "in-room");
+    $("chat-room").classList.remove("closing");
     $("chat-room").classList.add("hidden");
     $("chat-placeholder").classList.remove("hidden");
     syncChats();
@@ -1343,7 +1395,10 @@ document.addEventListener("DOMContentLoaded", function () {
   }
 
   function showAuthScreen() {
-    clearInterval(loopTimer); currentUser = ""; myPrivKey = null; myPubKey = null; roomKeysCache = {}; activeChat = null; chats = []; closeAllModals();
+    clearInterval(loopTimer);
+    if (closeRoomTimer) { clearTimeout(closeRoomTimer); closeRoomTimer = null; }
+    currentUser = ""; myPrivKey = null; myPubKey = null; roomKeysCache = {}; activeChat = null; chats = []; closeAllModals();
+    $("chat-room").classList.remove("closing");
     $("main-app").classList.add("hidden"); $("auth-screen").classList.remove("hidden");
     var saved = getSavedAccounts();
     $("auth-saved-wrap").classList.toggle("hidden", !saved.length);
@@ -1499,6 +1554,11 @@ document.addEventListener("DOMContentLoaded", function () {
   }
 
   function openRoom(chat) {
+    if (closeRoomTimer) {
+      clearTimeout(closeRoomTimer);
+      closeRoomTimer = null;
+    }
+    $("chat-room").classList.remove("closing");
     activeChat = chat; lastId = 0; lastUpdatedSync = 0; peerReadUpTo = Number(chat.peer_read_up_to || 0);
     if (chat.kind === "dm" && chat.peer_pub_key) cachePeerPubKey(chat.peer, chat.peer_pub_key);
     if (chat.kind !== "dm" && chat.enc_room_key) getRoomKey(chat.room_id);
@@ -1605,8 +1665,16 @@ document.addEventListener("DOMContentLoaded", function () {
       var fw = document.createElement("div"); fw.className = "msg-fwd-head"; fw.textContent = "Переслано от " + msg.forwardedFrom; b.appendChild(fw);
     }
     if (msg.replyTo) {
-      var rp = document.createElement("div"); rp.className = "msg-reply-box";
-      rp.innerHTML = '<div class="msg-reply-author">' + msg.replyTo.sender + '</div><div class="msg-reply-text">' + (msg.replyTo.text || "Сообщение") + "</div>";
+      var rp = document.createElement("div");
+      rp.className = "msg-reply-box";
+      var rpa = document.createElement("div");
+      rpa.className = "msg-reply-author";
+      rpa.textContent = msg.replyTo.sender || "";
+      var rpt = document.createElement("div");
+      rpt.className = "msg-reply-text";
+      rpt.textContent = msg.replyTo.text || "Сообщение";
+      rp.appendChild(rpa);
+      rp.appendChild(rpt);
       b.appendChild(rp);
     }
     if (msg.attachment) {
@@ -1615,8 +1683,23 @@ document.addEventListener("DOMContentLoaded", function () {
         img.onclick = function (e) { e.stopPropagation(); resetPhotoTransform(); $("photo-preview-img").src = msg.attachment.dataUrl; $("photo-title").textContent = msg.attachment.name || "Фото"; $("btn-download-photo").onclick = function () { var a = document.createElement("a"); a.href = msg.attachment.dataUrl; a.download = msg.attachment.name || "photo.jpg"; a.click(); }; openModal($("modal-photo")); };
         b.appendChild(img);
       } else {
-        var fb = document.createElement("div"); fb.className = "msg-file";
-        fb.innerHTML = '<div class="file-badge">FILE</div><div class="file-meta-box"><div class="file-title">' + msg.attachment.name + '</div><div class="file-size">' + formatSize(msg.attachment.size) + "</div></div>";
+        var fb = document.createElement("div");
+        fb.className = "msg-file";
+        var fBadge = document.createElement("div");
+        fBadge.className = "file-badge";
+        fBadge.textContent = "FILE";
+        var fMeta = document.createElement("div");
+        fMeta.className = "file-meta-box";
+        var fTitle = document.createElement("div");
+        fTitle.className = "file-title";
+        fTitle.textContent = msg.attachment.name || "Файл";
+        var fSize = document.createElement("div");
+        fSize.className = "file-size";
+        fSize.textContent = formatSize(msg.attachment.size);
+        fMeta.appendChild(fTitle);
+        fMeta.appendChild(fSize);
+        fb.appendChild(fBadge);
+        fb.appendChild(fMeta);
         fb.onclick = function (e) { e.stopPropagation(); var a = document.createElement("a"); a.href = msg.attachment.dataUrl; a.download = msg.attachment.name; a.click(); };
         b.appendChild(fb);
       }
@@ -1651,6 +1734,7 @@ document.addEventListener("DOMContentLoaded", function () {
     contextTargetMsg = msg;
     var kind = (activeChat && activeChat.kind) || "dm", own = msg.sender === currentUser || (kind === "channel" && activeChat.owner === currentUser);
     $("ctx-btn-reply").classList.toggle("hidden", kind === "channel" && !own);
+    $("ctx-btn-copy").classList.toggle("hidden", !msg.text);
     $("ctx-btn-edit").classList.toggle("hidden", !own);
     $("ctx-btn-delete").classList.toggle("hidden", kind === "channel" && !own);
     openCtxMenu();
@@ -1665,6 +1749,12 @@ document.addEventListener("DOMContentLoaded", function () {
     if (!contextTargetMsg) return;
     editTarget = null; replyTarget = { id: contextTargetMsg.id, sender: contextTargetMsg.sender, text: contextTargetMsg.text || "Вложение" };
     $("context-bar-title").textContent = "Ответ для " + replyTarget.sender; $("context-bar-sub").textContent = replyTarget.text; $("context-bar").classList.remove("hidden"); $("msg-input").focus();
+  };
+
+  $("ctx-btn-copy").onclick = function () {
+    closeCtxMenu();
+    if (!contextTargetMsg || !contextTargetMsg.text) return;
+    copyTextToClipboard(contextTargetMsg.text);
   };
 
   $("ctx-btn-edit").onclick = function () {
@@ -1732,16 +1822,50 @@ document.addEventListener("DOMContentLoaded", function () {
   function clearAttach() { pendingFile = null; $("attach-bar").classList.add("hidden"); }
   $("btn-clear-attach").onclick = clearAttach;
 
-  function handleSelectedFile(f) {
-    if (!f) return;
+  function readRawFileAsAttach(f, kind) {
     if (f.size > MAX_FILE_BYTES) return alert("Файл больше 10 МБ");
     var r = new FileReader();
     r.onload = function () {
-      pendingFile = { kind: f.type.indexOf("image/") === 0 ? "image" : "file", name: f.name, size: f.size, dataUrl: r.result };
+      pendingFile = { kind: kind, name: f.name, size: f.size, dataUrl: r.result };
       $("attach-bar").classList.remove("hidden");
       $("attach-info").textContent = f.name + " (" + formatSize(f.size) + ")";
     };
     r.readAsDataURL(f);
+  }
+
+  function handleSelectedFile(f) {
+    if (!f) return;
+    if (f.type.indexOf("image/") === 0) {
+      var url = URL.createObjectURL(f);
+      var img = new Image();
+      img.onload = function () {
+        URL.revokeObjectURL(url);
+        var w = img.naturalWidth, h = img.naturalHeight, px = w * h;
+        if (px <= MAX_PHOTO_PIXELS && f.size <= MAX_FILE_BYTES) {
+          readRawFileAsAttach(f, "image");
+          return;
+        }
+        var scale = px > MAX_PHOTO_PIXELS ? Math.sqrt(MAX_PHOTO_PIXELS / px) : 1;
+        var c = document.createElement("canvas");
+        c.width = Math.max(1, Math.round(w * scale));
+        c.height = Math.max(1, Math.round(h * scale));
+        c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+        var dataUrl = c.toDataURL("image/jpeg", 0.85);
+        var approxSize = Math.round((dataUrl.length - 23) * 0.75);
+        if (approxSize > MAX_FILE_BYTES) return alert("Фото даже после сжатия больше 10 МБ");
+        var outName = f.name.replace(/\.[^.]+$/, "") + ".jpg";
+        pendingFile = { kind: "image", name: outName, size: approxSize, dataUrl: dataUrl };
+        $("attach-bar").classList.remove("hidden");
+        $("attach-info").textContent = outName + " (" + formatSize(approxSize) + ")";
+      };
+      img.onerror = function () {
+        URL.revokeObjectURL(url);
+        readRawFileAsAttach(f, "image");
+      };
+      img.src = url;
+      return;
+    }
+    readRawFileAsAttach(f, "file");
   }
 
   [$("camera-picker"), $("gallery-picker"), $("file-picker")].forEach(function (inp) {
