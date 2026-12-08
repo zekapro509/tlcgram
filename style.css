@@ -293,17 +293,24 @@ button, a, input, textarea, select, [role="button"] { outline: none; }
 .composer-input-wrap { flex: 1; display: flex; align-items: center; background: var(--surf-high); border-radius: 24px; padding: 0 16px; height: 46px; min-width: 0; }
 .composer-input-wrap input { width: 100%; background: transparent; border: none; color: var(--text); font-size: 15px; }
 
-/* Контекстное меню и модалки с плавной анимацией */
-.msg-ctx-backdrop, .m3-backdrop {
+/* Контекстное меню (правый нижний край в точке клика/зажатия) и модалки */
+.m3-backdrop {
   position: fixed; inset: 0; background: rgba(0, 0, 0, 0.6); display: flex;
   align-items: center; justify-content: center; z-index: 100; padding: 16px;
   opacity: 0; visibility: hidden; pointer-events: none; transition: opacity 0.2s ease, visibility 0.2s ease;
 }
-.msg-ctx-backdrop { z-index: 120; }
+.msg-ctx-backdrop {
+  position: fixed; inset: 0; background: rgba(0, 0, 0, 0.25); z-index: 120;
+  opacity: 0; visibility: hidden; pointer-events: none; transition: opacity 0.16s ease, visibility 0.16s ease;
+}
 .msg-ctx-backdrop.open, .m3-backdrop.open { opacity: 1; visibility: visible; pointer-events: auto; }
 .msg-ctx-menu {
-  background: var(--surf-high); border: 1px solid var(--border); border-radius: 22px; padding: 8px; width: 100%; max-width: 260px;
-  transform: scale(0.9); transition: transform 0.22s cubic-bezier(0.2, 0, 0, 1);
+  position: fixed;
+  background: var(--surf-high); border: 1px solid var(--border); border-radius: 22px; padding: 8px;
+  width: 220px; max-width: calc(100vw - 16px);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.52);
+  transform-origin: bottom right;
+  transform: scale(0.88); transition: transform 0.18s cubic-bezier(0.2, 0, 0, 1);
 }
 .m3-dialog {
   background: var(--surf-high); width: 100%; max-width: 420px; border-radius: 28px;
