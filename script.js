@@ -1,5 +1,5 @@
 document.addEventListener("DOMContentLoaded", function () {
-  var DEFAULT_SERVER = "https://192.168.0.186:58443";
+  var DEFAULT_SERVER = "http://192.168.0.186:8080";
   var MAX_PHOTO_PIXELS = 12000000;
   var MAX_FILE_BYTES = 10 * 1024 * 1024;
   var VIDEO_EXT = [".mp4", ".mov", ".avi", ".mkv", ".webm", ".wmv", ".flv", ".3gp", ".m4v"];
@@ -93,7 +93,7 @@ document.addEventListener("DOMContentLoaded", function () {
 
   function getServerUrl() {
     var saved = (localStorage.getItem("tlcgram_server") || "").trim().replace(/\/+$/, "");
-    if (!saved || saved === "http://192.168.0.186:8080") {
+    if (!saved || saved === "https://192.168.0.186:58443") {
       localStorage.setItem("tlcgram_server", DEFAULT_SERVER);
       return DEFAULT_SERVER;
     }
@@ -102,7 +102,7 @@ document.addEventListener("DOMContentLoaded", function () {
 
   function setServerUrl(u) {
     var c = (u || DEFAULT_SERVER).trim().replace(/\/+$/, "");
-    if (!/^https?:\/\//i.test(c)) c = "https://" + c;
+    if (!/^https?:\/\//i.test(c)) c = "http://" + c;
     localStorage.setItem("tlcgram_server", c);
     return c;
   }
