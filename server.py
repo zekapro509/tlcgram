@@ -1,14 +1,41 @@
-import hashlib, hmac, json, os, re, secrets, sqlite3, time
+import hashlib, hmac, json, os, re, secrets, sqlite3, ssl, subprocess, time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from socketserver import ThreadingMixIn
 from urllib.parse import parse_qs, urlparse
 
 HOST = "0.0.0.0"
-PORT = 8080
+PORT = 58443
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DB_FILE = os.path.join(BASE_DIR, "tlcgram.db")
+CERT_FILE = os.path.join(BASE_DIR, "cert.pem")
+KEY_FILE = os.path.join(BASE_DIR, "key.pem")
 MAX_REQUEST_BYTES = 15 * 1024 * 1024
 INITIAL_MESSAGES_LIMIT = 50
+
+
+def ensure_ssl_certs():
+    if os.path.exists(CERT_FILE) and os.path.exists(KEY_FILE):
+        return True
+    print("[tlcgram] Генерация SSL-сертификата (cert.pem / key.pem)...")
+    try:
+        subprocess.run(
+            [
+                "openssl", "req", "-x509", "-newkey", "rsa:2048",
+                "-keyout", KEY_FILE, "-out", CERT_FILE,
+                "-days", "3650", "-nodes",
+                "-subj", "/CN=tlcgram-server",
+                "-addext", "subjectAltName=IP:192.168.0.186,IP:127.0.0.1,DNS:localhost",
+            ],
+            check=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        print("[tlcgram] SSL-сертификат успешно создан.")
+        return True
+    except Exception as e:
+        print(f"[tlcgram] Ошибка генерации сертификата: {e}")
+        print("[tlcgram] Установите openssl в Termux: pkg install openssl-tool")
+        return False
 
 
 def norm_user(raw):
@@ -131,6 +158,7 @@ class TlcgramHandler(BaseHTTPRequestHandler):
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization")
+        self.send_header("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
 
     def send_json(self, code, data):
         body = json.dumps(data, ensure_ascii=False).encode("utf-8")
@@ -186,7 +214,7 @@ class TlcgramHandler(BaseHTTPRequestHandler):
         now = int(time.time() * 1000)
 
         if parsed.path in ("/", "/api/ping"):
-            return self.send_json(200, {"status": "ok", "server_time": now})
+            return self.send_json(200, {"status": "ok", "https": True, "port": PORT, "server_time": now})
 
         conn = sqlite3.connect(DB_FILE, timeout=15)
         try:
@@ -654,5 +682,12 @@ class TlcgramHandler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     init_db()
-    print(f"tlcgram server running on http://{HOST}:{PORT}")
-    ThreadingHTTPServer((HOST, PORT), TlcgramHandler).serve_forever()
+    if not ensure_ssl_certs():
+        raise SystemExit(1)
+    httpd = ThreadingHTTPServer((HOST, PORT), TlcgramHandler)
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+    ctx.load_cert_chain(certfile=CERT_FILE, keyfile=KEY_FILE)
+    httpd.socket = ctx.wrap_socket(httpd.socket, server_side=True)
+    print(f"tlcgram HTTPS server running on https://{HOST}:{PORT}")
+    httpd.serve_forever()
