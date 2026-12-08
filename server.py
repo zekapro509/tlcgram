@@ -7,6 +7,8 @@ HOST = "0.0.0.0"
 PORT = 8080
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DB_FILE = os.path.join(BASE_DIR, "tlcgram.db")
+MAX_REQUEST_BYTES = 15 * 1024 * 1024
+INITIAL_MESSAGES_LIMIT = 50
 
 
 def norm_user(raw):
@@ -141,6 +143,8 @@ class TlcgramHandler(BaseHTTPRequestHandler):
 
     def read_json(self):
         length = int(self.headers.get("Content-Length", 0))
+        if length > MAX_REQUEST_BYTES:
+            raise ValueError("Payload too large")
         return json.loads(self.rfile.read(length).decode("utf-8")) if length else {}
 
     def get_auth_user(self, conn):
@@ -312,9 +316,18 @@ class TlcgramHandler(BaseHTTPRequestHandler):
                         conn.execute(f"UPDATE chats SET {col} = MAX({col}, ?) WHERE room_id = ?", (read_up_to, rid))
                 conn.commit()
 
-                msgs = [{"id": r[0], "payload": json.loads(r[1])} for r in conn.execute(
-                    "SELECT id, payload FROM messages WHERE room_id = ? AND id > ? ORDER BY id ASC", (rid, after_id)
-                ).fetchall()]
+                if after_id == 0:
+                    msg_rows = conn.execute(
+                        "SELECT id, payload FROM (SELECT id, payload FROM messages WHERE room_id = ? ORDER BY id DESC LIMIT ?) ORDER BY id ASC",
+                        (rid, INITIAL_MESSAGES_LIMIT),
+                    ).fetchall()
+                else:
+                    msg_rows = conn.execute(
+                        "SELECT id, payload FROM messages WHERE room_id = ? AND id > ? ORDER BY id ASC",
+                        (rid, after_id),
+                    ).fetchall()
+
+                msgs = [{"id": r[0], "payload": json.loads(r[1])} for r in msg_rows]
                 upds = [{"id": r[0], "payload": json.loads(r[1]), "updated_at": r[2]} for r in conn.execute(
                     "SELECT id, payload, updated_at FROM messages WHERE room_id = ? AND updated_at > ?", (rid, upd_after)
                 ).fetchall()]
@@ -359,7 +372,13 @@ class TlcgramHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         parsed = urlparse(self.path)
-        data = self.read_json()
+        try:
+            data = self.read_json()
+        except ValueError:
+            return self.send_json(413, {"error": "Слишком большой размер запроса"})
+        except Exception:
+            return self.send_json(400, {"error": "Некорректный JSON"})
+
         now = int(time.time() * 1000)
         conn = sqlite3.connect(DB_FILE, timeout=15)
 
@@ -466,7 +485,11 @@ class TlcgramHandler(BaseHTTPRequestHandler):
             if parsed.path == "/api/communities/keys":
                 rid = str(data.get("room_id") or "")
                 keys_map = data.get("keys") or {}
-                if not self.can_access_room(conn, rid, auth_user) or not isinstance(keys_map, dict):
+                sender_has_key = conn.execute(
+                    "SELECT 1 FROM community_members WHERE room_id = ? AND username = ? AND enc_room_key != ''",
+                    (rid, auth_user),
+                ).fetchone()
+                if not sender_has_key or not isinstance(keys_map, dict):
                     return self.send_json(403, {"error": "Нет доступа"})
                 for target_u, wrapped_k in keys_map.items():
                     tu = norm_user(target_u)
@@ -614,6 +637,9 @@ class TlcgramHandler(BaseHTTPRequestHandler):
 
             if parsed.path == "/api/auth/account":
                 u = auth_user
+                dm_rooms = [r[0] for r in conn.execute("SELECT room_id FROM chats WHERE user_a = ? OR user_b = ?", (u, u)).fetchall()]
+                for dr in dm_rooms:
+                    conn.execute("DELETE FROM messages WHERE room_id = ?", (dr,))
                 conn.execute("DELETE FROM sessions WHERE username = ?", (u,))
                 conn.execute("DELETE FROM users WHERE username = ?", (u,))
                 conn.execute("DELETE FROM chats WHERE user_a = ? OR user_b = ?", (u, u))
