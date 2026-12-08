@@ -1,4 +1,4 @@
-import hashlib, hmac, json, os, re, secrets, sqlite3, ssl, subprocess, time
+import base64, hashlib, hmac, json, os, re, secrets, sqlite3, ssl, time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from socketserver import ThreadingMixIn
 from urllib.parse import parse_qs, urlparse
@@ -13,29 +13,144 @@ MAX_REQUEST_BYTES = 15 * 1024 * 1024
 INITIAL_MESSAGES_LIMIT = 50
 
 
+# =========================================================================
+# Генератор SSL-сертификата (RSA-2048 + X.509 v3) на чистом Python
+# =========================================================================
+def _is_prime(n, k=20):
+    if n < 2 or n % 2 == 0:
+        return n == 2
+    r, d = 0, n - 1
+    while d % 2 == 0:
+        r += 1
+        d //= 2
+    for _ in range(k):
+        a = secrets.randbelow(n - 3) + 2
+        x = pow(a, d, n)
+        if x == 1 or x == n - 1:
+            continue
+        for _ in range(r - 1):
+            x = pow(x, 2, n)
+            if x == n - 1:
+                break
+        else:
+            return False
+    return True
+
+
+def _gen_prime(bits=1024):
+    while True:
+        p = int.from_bytes(secrets.token_bytes(bits // 8), "big") | (1 << (bits - 1)) | 1
+        if _is_prime(p):
+            return p
+
+
+def _modinv(a, m):
+    x, y = 0, 1
+    u, v = a % m, m
+    while u != 0:
+        q = v // u
+        v, u = u, v - q * u
+        x, y = y, x - q * y
+    return x % m
+
+
+def _der_len(n):
+    if n < 0x80:
+        return bytes([n])
+    b = n.to_bytes((n.bit_length() + 7) // 8, "big")
+    return bytes([0x80 | len(b)]) + b
+
+
+def _der_tlv(tag, val):
+    return bytes([tag]) + _der_len(len(val)) + val
+
+
+def _der_int(n):
+    if n == 0:
+        b = b"\x00"
+    else:
+        b = n.to_bytes((n.bit_length() + 7) // 8, "big")
+        if b[0] & 0x80:
+            b = b"\x00" + b
+    return _der_tlv(0x02, b)
+
+
+def _der_seq(*items):
+    return _der_tlv(0x30, b"".join(items))
+
+
+def _der_set(*items):
+    return _der_tlv(0x31, b"".join(items))
+
+
+def _der_bit_string(val):
+    return _der_tlv(0x03, b"\x00" + val)
+
+
+def _der_octet_string(val):
+    return _der_tlv(0x04, val)
+
+
+def _to_pem(label, der_bytes):
+    b64 = base64.b64encode(der_bytes).decode("ascii")
+    lines = "\n".join(b64[i:i + 64] for i in range(0, len(b64), 64))
+    return f"-----BEGIN {label}-----\n{lines}\n-----END {label}-----\n"
+
+
 def ensure_ssl_certs():
     if os.path.exists(CERT_FILE) and os.path.exists(KEY_FILE):
         return True
-    print("[tlcgram] Генерация SSL-сертификата (cert.pem / key.pem)...")
-    try:
-        subprocess.run(
-            [
-                "openssl", "req", "-x509", "-newkey", "rsa:2048",
-                "-keyout", KEY_FILE, "-out", CERT_FILE,
-                "-days", "3650", "-nodes",
-                "-subj", "/CN=tlcgram-server",
-                "-addext", "subjectAltName=IP:192.168.0.186,IP:127.0.0.1,DNS:localhost",
-            ],
-            check=True,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-        print("[tlcgram] SSL-сертификат успешно создан.")
-        return True
-    except Exception as e:
-        print(f"[tlcgram] Ошибка генерации сертификата: {e}")
-        print("[tlcgram] Установите openssl в Termux: pkg install openssl-tool")
-        return False
+    print("[tlcgram] Генерация RSA-2048 SSL-сертификата на чистом Python (подождите 1-3 сек)...")
+    e = 65537
+    while True:
+        p = _gen_prime(1024)
+        q = _gen_prime(1024)
+        if p != q:
+            phi = (p - 1) * (q - 1)
+            if phi % e != 0:
+                break
+    n = p * q
+    d = _modinv(e, phi)
+    dp = d % (p - 1)
+    dq = d % (q - 1)
+    qinv = _modinv(q, p)
+
+    priv_der = _der_seq(
+        _der_int(0), _der_int(n), _der_int(e), _der_int(d),
+        _der_int(p), _der_int(q), _der_int(dp), _der_int(dq), _der_int(qinv),
+    )
+
+    sha256_rsa_alg = _der_seq(b"\x06\x09\x2a\x86\x48\x86\xf7\x0d\x01\x01\x0b", b"\x05\x00")
+    rsa_alg = _der_seq(b"\x06\x09\x2a\x86\x48\x86\xf7\x0d\x01\x01\x01", b"\x05\x00")
+    subject = _der_seq(_der_set(_der_seq(b"\x06\x03\x55\x04\x03", _der_tlv(0x0C, b"tlcgram-server"))))
+    validity = _der_seq(_der_tlv(0x17, b"250101000000Z"), _der_tlv(0x17, b"350101000000Z"))
+    spki = _der_seq(rsa_alg, _der_bit_string(_der_seq(_der_int(n), _der_int(e))))
+
+    san_val = _der_seq(
+        _der_tlv(0x82, b"localhost"),
+        _der_tlv(0x87, b"\xc0\xa8\x00\xba"),  # 192.168.0.186
+        _der_tlv(0x87, b"\x7f\x00\x00\x01"),  # 127.0.0.1
+    )
+    san_ext = _der_seq(b"\x06\x03\x55\x1d\x11", _der_octet_string(san_val))
+    bc_ext = _der_seq(b"\x06\x03\x55\x1d\x13", _der_octet_string(_der_seq()))
+    exts = _der_tlv(0xA3, _der_seq(san_ext, bc_ext))
+
+    serial = int.from_bytes(secrets.token_bytes(16), "big") | 1
+    tbs = _der_seq(_der_tlv(0xA0, _der_int(2)), _der_int(serial), sha256_rsa_alg, subject, validity, subject, spki, exts)
+
+    digest_info = b"\x30\x31\x30\x0d\x06\x09\x60\x86\x48\x01\x65\x03\x04\x02\x01\x05\x00\x04\x20" + hashlib.sha256(tbs).digest()
+    ps = b"\xff" * (256 - len(digest_info) - 3)
+    em = b"\x00\x01" + ps + b"\x00" + digest_info
+    sig = pow(int.from_bytes(em, "big"), d, n).to_bytes(256, "big")
+
+    cert_der = _der_seq(tbs, sha256_rsa_alg, _der_bit_string(sig))
+
+    with open(KEY_FILE, "w", encoding="ascii") as fk:
+        fk.write(_to_pem("RSA PRIVATE KEY", priv_der))
+    with open(CERT_FILE, "w", encoding="ascii") as fc:
+        fc.write(_to_pem("CERTIFICATE", cert_der))
+    print("[tlcgram] SSL-сертификаты cert.pem и key.pem успешно созданы.")
+    return True
 
 
 def norm_user(raw):
@@ -682,11 +797,14 @@ class TlcgramHandler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     init_db()
-    if not ensure_ssl_certs():
-        raise SystemExit(1)
+    ensure_ssl_certs()
     httpd = ThreadingHTTPServer((HOST, PORT), TlcgramHandler)
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+    if hasattr(ssl, "TLSVersion"):
+        try:
+            ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+        except Exception:
+            pass
     ctx.load_cert_chain(certfile=CERT_FILE, keyfile=KEY_FILE)
     httpd.socket = ctx.wrap_socket(httpd.socket, server_side=True)
     print(f"tlcgram HTTPS server running on https://{HOST}:{PORT}")
