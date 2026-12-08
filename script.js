@@ -2,7 +2,6 @@ document.addEventListener("DOMContentLoaded", function () {
   var DEFAULT_SERVER = "http://192.168.0.186:8080";
   var MAX_PHOTO_PIXELS = 12000000;
   var MAX_FILE_BYTES = 10 * 1024 * 1024;
-  var VIDEO_EXT = [".mp4", ".mov", ".avi", ".mkv", ".webm", ".wmv", ".flv", ".3gp", ".m4v"];
   var SPECIAL_BADGES = {
     "@zekapro509": "@zekapro509 является жопой команды разработчиков tlcgram.",
     "@tlczekapro509": "@tlczekapro509 является тестовым аккаунтом разработчиков tlcgram.",
@@ -47,9 +46,7 @@ document.addEventListener("DOMContentLoaded", function () {
     var str = String(text || "");
     if (!str) return;
     if (navigator.clipboard && window.isSecureContext) {
-      navigator.clipboard.writeText(str).catch(function () {
-        fallbackCopyText(str);
-      });
+      navigator.clipboard.writeText(str).catch(function () { fallbackCopyText(str); });
     } else {
       fallbackCopyText(str);
     }
@@ -68,32 +65,15 @@ document.addEventListener("DOMContentLoaded", function () {
     document.body.removeChild(ta);
   }
 
-  function api(path, opts) {
-    opts = opts || {};
-    var headers = Object.assign({}, opts.headers || {});
-    var tok = getSessionToken(currentUser);
-    if (tok && !headers["Authorization"]) {
-      headers["Authorization"] = "Bearer " + tok;
-    }
-    var reqOpts = Object.assign({}, opts, { headers: headers });
-    return fetch(serverUrl + path, reqOpts).then(function (r) {
-      return r.json().catch(function () { return {}; }).then(function (d) {
-        if (r.status === 401 && currentUser && path.indexOf("/api/auth/") !== 0) {
-          var expiredUser = currentUser;
-          localStorage.removeItem("tlcgram_active_user");
-          localStorage.removeItem("tlcgram_token_" + expiredUser);
-          showAuthScreen();
-          $("login-user").value = cleanHandle(expiredUser);
-          $("login-msg").textContent = "Подтвердите пароль для расшифровки ключей";
-        }
-        return { ok: r.ok, status: r.status, data: d };
-      });
-    });
+  function toHex(arr) {
+    var s = "";
+    for (var i = 0; i < arr.length; i++) s += arr[i].toString(16).padStart(2, "0");
+    return s;
   }
 
   function getServerUrl() {
     var saved = (localStorage.getItem("tlcgram_server") || "").trim().replace(/\/+$/, "");
-    if (!saved || saved === "https://192.168.0.186:58443") {
+    if (!saved || saved.indexOf("https://192.168.0.186:58443") === 0) {
       localStorage.setItem("tlcgram_server", DEFAULT_SERVER);
       return DEFAULT_SERVER;
     }
@@ -110,17 +90,33 @@ document.addEventListener("DOMContentLoaded", function () {
   function getSavedAccounts() {
     try { return JSON.parse(localStorage.getItem("tlcgram_saved_accounts") || "[]").map(normAt).filter(Boolean); } catch (e) { return []; }
   }
-  function getSessionToken(u) {
+
+  function getSessionCreds(u) {
     var n = normAt(u);
-    return n ? (localStorage.getItem("tlcgram_token_" + n) || "") : "";
+    if (!n) return null;
+    try {
+      var obj = JSON.parse(localStorage.getItem("tlcgram_sess_" + n) || "null");
+      if (obj && obj.session_id && obj.session_secret) return obj;
+    } catch (e) {}
+    return null;
   }
-  function saveSession(u, token) {
+
+  function saveSession(u, sessionId, sessionSecret) {
     var n = normAt(u);
     if (!n) return;
     localStorage.setItem("tlcgram_active_user", n);
-    if (token) localStorage.setItem("tlcgram_token_" + n, token);
+    if (sessionId && sessionSecret) {
+      localStorage.setItem("tlcgram_sess_" + n, JSON.stringify({ session_id: sessionId, session_secret: sessionSecret }));
+    }
     var l = getSavedAccounts();
     if (l.indexOf(n) === -1) { l.push(n); localStorage.setItem("tlcgram_saved_accounts", JSON.stringify(l)); }
+  }
+
+  function clearSessionCreds(u) {
+    var n = normAt(u);
+    if (!n) return;
+    localStorage.removeItem("tlcgram_sess_" + n);
+    localStorage.removeItem("tlcgram_token_" + n);
   }
 
   // =========================================================================
@@ -232,6 +228,44 @@ document.addEventListener("DOMContentLoaded", function () {
     outer.set(opad);
     outer.set(h1, 64);
     return sha256(outer);
+  }
+
+  // Защищённый HTTP-транспорт (HMAC-SHA256 подпись каждого запроса + Nonce + Timestamp + BodyHash)
+  function api(path, opts) {
+    opts = opts || {};
+    var method = String(opts.method || "GET").toUpperCase();
+    var headers = Object.assign({}, opts.headers || {});
+    var bodyStr = typeof opts.body === "string" ? opts.body : "";
+    var creds = getSessionCreds(currentUser);
+
+    if (creds && path !== "/api/ping" && path !== "/") {
+      var ts = String(Math.floor(Date.now() / 1000));
+      var nonce = toHex(randBytes(16));
+      var bodyHash = toHex(sha256(textEnc.encode(bodyStr)));
+      var canonical = method + "\n" + path + "\n" + ts + "\n" + nonce + "\n" + bodyHash;
+      var sig = toHex(hmacSha256(textEnc.encode(creds.session_secret), textEnc.encode(canonical)));
+
+      headers["X-Session-Id"] = creds.session_id;
+      headers["X-Timestamp"] = ts;
+      headers["X-Nonce"] = nonce;
+      headers["X-Body-Hash"] = bodyHash;
+      headers["X-Signature"] = sig;
+    }
+
+    var reqOpts = Object.assign({}, opts, { method: method, headers: headers });
+    return fetch(serverUrl + path, reqOpts).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (d) {
+        if (r.status === 401 && currentUser && path.indexOf("/api/auth/") !== 0) {
+          var expiredUser = currentUser;
+          localStorage.removeItem("tlcgram_active_user");
+          clearSessionCreds(expiredUser);
+          showAuthScreen();
+          $("login-user").value = cleanHandle(expiredUser);
+          $("login-msg").textContent = "Войдите заново для активации защищённой HTTP-сессии";
+        }
+        return { ok: r.ok, status: r.status, data: d };
+      });
+    });
   }
 
   function hkdfSha256(ikm, salt, info, len) {
@@ -606,7 +640,6 @@ document.addEventListener("DOMContentLoaded", function () {
     }
   }
 
-  // Fallback для старых сообщений v1 (если остались в базе до обновления)
   function deriveLegacyKey(roomId) {
     var seed = "tlcgram_key::" + String(roomId || ""), h = new Uint8Array(32), acc = 0x811c9dc5;
     for (var i = 0; i < seed.length; i++) acc = Math.imul(acc ^ seed.charCodeAt(i), 0x01000193) >>> 0;
@@ -754,25 +787,17 @@ document.addEventListener("DOMContentLoaded", function () {
   var navStack = [];
   var ignorePopCount = 0;
 
-  try {
-    history.replaceState({ tlcDepth: 0 }, "");
-  } catch (e) {}
+  try { history.replaceState({ tlcDepth: 0 }, ""); } catch (e) {}
 
   function pushNav(layer) {
     navStack.push(layer);
-    try {
-      history.pushState({ tlcDepth: navStack.length }, "");
-    } catch (e) {}
+    try { history.pushState({ tlcDepth: navStack.length }, ""); } catch (e) {}
   }
 
   function syncHistoryBack(steps) {
     if (!steps || steps <= 0) return;
     ignorePopCount += steps;
-    try {
-      history.go(-steps);
-    } catch (e) {
-      ignorePopCount = Math.max(0, ignorePopCount - steps);
-    }
+    try { history.go(-steps); } catch (e) { ignorePopCount = Math.max(0, ignorePopCount - steps); }
   }
 
   function hasNavLayer(type, id) {
@@ -795,10 +820,7 @@ document.addEventListener("DOMContentLoaded", function () {
   function closeRoomUI() {
     var roomEl = $("chat-room");
     activeChat = null;
-    if (closeRoomTimer) {
-      clearTimeout(closeRoomTimer);
-      closeRoomTimer = null;
-    }
+    if (closeRoomTimer) { clearTimeout(closeRoomTimer); closeRoomTimer = null; }
     if (roomEl.classList.contains("hidden")) {
       $("main-app").classList.remove("in-room");
       $("chat-placeholder").classList.remove("hidden");
@@ -843,10 +865,7 @@ document.addEventListener("DOMContentLoaded", function () {
   }
 
   window.addEventListener("popstate", function () {
-    if (ignorePopCount > 0) {
-      ignorePopCount--;
-      return;
-    }
+    if (ignorePopCount > 0) { ignorePopCount--; return; }
     if (navStack.length > 0) {
       var top = navStack.pop();
       applyCloseLayerUI(top);
@@ -907,11 +926,24 @@ document.addEventListener("DOMContentLoaded", function () {
     removeNavLayer("menu", id);
   }
 
-  function openCtxMenu() {
-    var el = $("msg-context-backdrop");
-    if (el.classList.contains("open")) return;
-    el.classList.add("open");
-    pushNav({ type: "ctx" });
+  function openCtxMenu(clientX, clientY) {
+    var bd = $("msg-context-backdrop");
+    var menu = $("msg-context-menu");
+    if (!bd.classList.contains("open")) {
+      bd.classList.add("open");
+      pushNav({ type: "ctx" });
+    }
+    var menuW = menu.offsetWidth || 220;
+    var menuH = menu.offsetHeight || 220;
+    var x = typeof clientX === "number" ? clientX : Math.round(window.innerWidth / 2 + menuW / 2);
+    var y = typeof clientY === "number" ? clientY : Math.round(window.innerHeight / 2 + menuH / 2);
+
+    // Правый нижний край меню в точке (x, y), с защитой от выхода за края экрана
+    var left = Math.max(8, Math.min(x - menuW, window.innerWidth - menuW - 8));
+    var top = Math.max(8, Math.min(y - menuH, window.innerHeight - menuH - 8));
+
+    menu.style.left = left + "px";
+    menu.style.top = top + "px";
   }
 
   function closeCtxMenu() {
@@ -926,9 +958,7 @@ document.addEventListener("DOMContentLoaded", function () {
     $("msg-context-backdrop").classList.remove("open");
     $("fab-menu").classList.remove("open");
     $("attach-menu").classList.remove("open");
-    document.querySelectorAll(".m3-backdrop").forEach(function (el) {
-      el.classList.remove("open");
-    });
+    document.querySelectorAll(".m3-backdrop").forEach(function (el) { el.classList.remove("open"); });
     if (navStack.length > 0) {
       var steps = navStack.length;
       navStack = [];
@@ -971,7 +1001,7 @@ document.addEventListener("DOMContentLoaded", function () {
   }
 
   // ==========================================
-  // 1. ПОИСК (ЛУПА) — НЕ ПОКАЗЫВАЕТ УЖЕ СУЩЕСТВУЮЩЕЕ
+  // 1. ПОИСК (ЛУПА)
   // ==========================================
   var searchTimer = null;
   $("btn-fab-search").onclick = function () {
@@ -985,10 +1015,7 @@ document.addEventListener("DOMContentLoaded", function () {
   $("global-search-input").oninput = function () {
     clearTimeout(searchTimer);
     var q = $("global-search-input").value.trim();
-    if (!q) {
-      $("global-search-results").innerHTML = "";
-      return;
-    }
+    if (!q) { $("global-search-results").innerHTML = ""; return; }
     searchTimer = setTimeout(function () { runGlobalSearch(q); }, 200);
   };
 
@@ -1152,9 +1179,7 @@ document.addEventListener("DOMContentLoaded", function () {
     var bodyObj = { room_id: chat.room_id, username: currentUser };
     if (subscribe && myPubKey) {
       var existingRk = getRoomKey(chat.room_id);
-      if (existingRk) {
-        bodyObj.enc_room_key = wrapRoomKeyForRecipient(existingRk, myPubKey);
-      }
+      if (existingRk) bodyObj.enc_room_key = wrapRoomKeyForRecipient(existingRk, myPubKey);
     }
     api(endpoint, {
       method: "POST",
@@ -1163,13 +1188,9 @@ document.addEventListener("DOMContentLoaded", function () {
     }).then(function (res) {
       if (!res.ok) return;
       chat.subscribed = subscribe;
-      if (typeof res.data.members_count === "number") {
-        chat.members_count = res.data.members_count;
-      }
+      if (typeof res.data.members_count === "number") chat.members_count = res.data.members_count;
       if (subscribe) {
-        if (!chats.some(function (c) { return c.room_id === chat.room_id; })) {
-          chats.unshift(chat);
-        }
+        if (!chats.some(function (c) { return c.room_id === chat.room_id; })) chats.unshift(chat);
       } else {
         chats = chats.filter(function (c) { return c.room_id !== chat.room_id; });
       }
@@ -1341,7 +1362,7 @@ document.addEventListener("DOMContentLoaded", function () {
     api(endpoint, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(bodyPayload) })
       .then(function (res) {
         if (!res.ok) { msgEl.textContent = res.data.error || "Ошибка"; return; }
-        saveSession(res.data.username, res.data.token || "");
+        saveSession(res.data.username, res.data.session_id || "", res.data.session_secret || "");
         currentUser = normAt(res.data.username);
         var promise;
         if (regBundle) {
@@ -1368,9 +1389,7 @@ document.addEventListener("DOMContentLoaded", function () {
   $("form-register").onsubmit = function (e) { e.preventDefault(); authSubmit("/api/auth/register", $("reg-user"), $("reg-pass"), $("reg-msg")); };
   $("form-switch-account").onsubmit = function (e) {
     e.preventDefault();
-    authSubmit("/api/auth/login", $("switch-user"), $("switch-pass"), $("switch-msg"), function () {
-      closeAllModals();
-    });
+    authSubmit("/api/auth/login", $("switch-user"), $("switch-pass"), $("switch-msg"), function () { closeAllModals(); });
   };
 
   function showMainApp(username) {
@@ -1433,7 +1452,7 @@ document.addEventListener("DOMContentLoaded", function () {
     openModal($("modal-settings"));
     api("/api/ping").then(function (r) {
       $("ping-dot").classList.toggle("ok", r.ok);
-      $("ping-text").textContent = r.ok ? "Сервер в сети" : "Сервер недоступен";
+      $("ping-text").textContent = r.ok ? "Сервер в сети (Защищённый HTTP)" : "Сервер недоступен";
     });
   }
 
@@ -1444,7 +1463,7 @@ document.addEventListener("DOMContentLoaded", function () {
     api("/api/auth/logout", { method: "POST" }).catch(function () {});
     localStorage.removeItem("tlcgram_active_user");
     if (u) {
-      localStorage.removeItem("tlcgram_token_" + u);
+      clearSessionCreds(u);
       localStorage.removeItem("tlcgram_privkey_" + u);
     }
     showAuthScreen();
@@ -1468,7 +1487,7 @@ document.addEventListener("DOMContentLoaded", function () {
     api("/api/auth/account?username=" + encodeURIComponent(u), { method: "DELETE" }).then(function (r) {
       if (r.ok) {
         localStorage.removeItem("tlcgram_active_user");
-        localStorage.removeItem("tlcgram_token_" + u);
+        clearSessionCreds(u);
         localStorage.removeItem("tlcgram_privkey_" + u);
         showAuthScreen();
       }
@@ -1562,26 +1581,19 @@ document.addEventListener("DOMContentLoaded", function () {
   }
 
   function openRoom(chat) {
-    if (closeRoomTimer) {
-      clearTimeout(closeRoomTimer);
-      closeRoomTimer = null;
-    }
+    if (closeRoomTimer) { clearTimeout(closeRoomTimer); closeRoomTimer = null; }
     $("chat-room").classList.remove("closing");
     activeChat = chat; lastId = 0; lastUpdatedSync = 0; peerReadUpTo = Number(chat.peer_read_up_to || 0);
     if (chat.kind === "dm" && chat.peer_pub_key) cachePeerPubKey(chat.peer, chat.peer_pub_key);
     if (chat.kind !== "dm" && chat.enc_room_key) getRoomKey(chat.room_id);
     roomMessagesMap = {}; clearContext(); clearAttach(); $("messages-list").innerHTML = "";
     $("main-app").classList.add("in-room"); $("chat-placeholder").classList.add("hidden"); $("chat-room").classList.remove("hidden");
-    if (!hasNavLayer("room")) {
-      pushNav({ type: "room" });
-    }
+    if (!hasNavLayer("room")) pushNav({ type: "room" });
     applyRoomHeader(chat.server_time); renderChats(); pollMessages(true);
   }
 
   $("btn-back").onclick = function () {
-    if (!goBackOneStep()) {
-      closeRoomUI();
-    }
+    if (!goBackOneStep()) closeRoomUI();
   };
 
   $("btn-create-chat").onclick = function () {
@@ -1730,22 +1742,45 @@ document.addEventListener("DOMContentLoaded", function () {
     b.appendChild(meta);
 
     if (!existing) {
-      var t = null;
-      b.addEventListener("touchstart", function () { b.classList.add("holding"); t = setTimeout(function () { b.classList.remove("holding"); openMsgCtx(msg); }, 420); }, { passive: true });
+      var t = null, touchX = 0, touchY = 0;
+      b.addEventListener("touchstart", function (e) {
+        if (e.touches && e.touches[0]) {
+          touchX = e.touches[0].clientX;
+          touchY = e.touches[0].clientY;
+        }
+        b.classList.add("holding");
+        t = setTimeout(function () {
+          b.classList.remove("holding");
+          openMsgCtx(msg, touchX, touchY);
+        }, 420);
+      }, { passive: true });
+      b.addEventListener("touchmove", function (e) {
+        if (t && e.touches && e.touches[0]) {
+          if (Math.abs(e.touches[0].clientX - touchX) > 10 || Math.abs(e.touches[0].clientY - touchY) > 10) {
+            clearTimeout(t);
+            t = null;
+            b.classList.remove("holding");
+          }
+        }
+      }, { passive: true });
       b.addEventListener("touchend", function () { clearTimeout(t); b.classList.remove("holding"); });
-      b.addEventListener("contextmenu", function (e) { e.preventDefault(); openMsgCtx(msg); });
+      b.addEventListener("touchcancel", function () { clearTimeout(t); b.classList.remove("holding"); });
+      b.addEventListener("contextmenu", function (e) {
+        e.preventDefault();
+        openMsgCtx(msg, e.clientX, e.clientY);
+      });
       $("messages-list").appendChild(b);
     }
   }
 
-  function openMsgCtx(msg) {
+  function openMsgCtx(msg, clientX, clientY) {
     contextTargetMsg = msg;
     var kind = (activeChat && activeChat.kind) || "dm", own = msg.sender === currentUser || (kind === "channel" && activeChat.owner === currentUser);
     $("ctx-btn-reply").classList.toggle("hidden", kind === "channel" && !own);
     $("ctx-btn-copy").classList.toggle("hidden", !msg.text);
     $("ctx-btn-edit").classList.toggle("hidden", !own);
     $("ctx-btn-delete").classList.toggle("hidden", kind === "channel" && !own);
-    openCtxMenu();
+    openCtxMenu(clientX, clientY);
   }
 
   $("msg-context-backdrop").onclick = function (e) { if (e.target === $("msg-context-backdrop")) closeCtxMenu(); };
@@ -1802,7 +1837,7 @@ document.addEventListener("DOMContentLoaded", function () {
     openModal($("modal-forward"));
   };
 
-  // Файлы (проводник запускается сразу без выбора камеры)
+  // Файлы
   $("btn-pick-file").onclick = function (e) {
     e.stopPropagation();
     if ($("attach-menu").classList.contains("open")) closeMenu("attach-menu");
@@ -1880,7 +1915,7 @@ document.addEventListener("DOMContentLoaded", function () {
     inp.onchange = function (e) { if (e.target.files && e.target.files[0]) handleSelectedFile(e.target.files[0]); };
   });
 
-  // Отправка сообщения с мгновенной анимацией
+  // Отправка сообщения
   $("composer-form").onsubmit = function (e) {
     e.preventDefault();
     if (sending || !activeChat) return;
@@ -1927,7 +1962,7 @@ document.addEventListener("DOMContentLoaded", function () {
       .finally(function () { sending = false; });
   };
 
-  // Кроп аватарок (оставляем родительскую модалку под низом, чтобы «Назад» возвращал на 1 шаг вверх)
+  // Кроп аватарок
   var cropZoom = 1, cropW = 1, cropH = 1, cropBase = 1;
   function openCropper(file, mode) {
     cropTargetMode = mode;
@@ -1985,7 +2020,7 @@ document.addEventListener("DOMContentLoaded", function () {
   };
 
   // ==========================================
-  // 6. ПОЛНЫЙ ЗУМИНГ ФОТО ДВУМЯ ПАЛЬЦАМИ + ПАН + ДВОЙНОЙ ТАП
+  // 6. ЗУМИНГ ФОТО ДВУМЯ ПАЛЬЦАМИ + ПАН + ДВОЙНОЙ ТАП
   // ==========================================
   var zoomScale = 1, panX = 0, panY = 0, pinchDist = 0, pinchScale = 1;
   var dragX = 0, dragY = 0, origX = 0, origY = 0, isPanning = false, lastTap = 0;
@@ -2053,19 +2088,12 @@ document.addEventListener("DOMContentLoaded", function () {
   }, { passive: false });
 
   document.querySelectorAll(".btn-close-modal").forEach(function (b) {
-    b.onclick = function () {
-      var bd = b.closest(".m3-backdrop");
-      closeModal(bd);
-    };
+    b.onclick = function () { closeModal(b.closest(".m3-backdrop")); };
   });
   document.querySelectorAll(".m3-backdrop").forEach(function (bd) {
-    bd.onclick = function (e) {
-      if (e.target === bd) {
-        closeModal(bd);
-      }
-    };
+    bd.onclick = function (e) { if (e.target === bd) closeModal(bd); };
   });
 
   var remembered = normAt(localStorage.getItem("tlcgram_active_user") || "");
-  if (remembered && getSessionToken(remembered) && loadLocalPrivKey(remembered)) showMainApp(remembered); else showAuthScreen();
+  if (remembered && getSessionCreds(remembered) && loadLocalPrivKey(remembered)) showMainApp(remembered); else showAuthScreen();
 });
