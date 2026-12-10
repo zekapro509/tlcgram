@@ -1109,13 +1109,15 @@ document.addEventListener("DOMContentLoaded", function () {
     var kind = activeChat.kind || "dm";
     var displayName = activeChat.title || activeChat.peer;
 
-    $("info-modal-kind").textContent = kind === "channel" ? "Профиль канала" : kind === "group" ? "Профиль группы" : "Профиль пользователя";
+    $("info-modal-kind").textContent = isFavorites(activeChat) ? "Информация" : (kind === "channel" ? "Профиль канала" : kind === "group" ? "Профиль группы" : "Профиль пользователя");
     applyChatAvatar($("info-avatar-preview"), activeChat);
-    renderHandle($("info-title-text"), activeChat.peer, displayName);
+    if (isFavorites(activeChat)) $("info-title-text").textContent = displayName; else renderHandle($("info-title-text"), activeChat.peer, displayName);
     $("info-handle-text").textContent = isFavorites(activeChat) ? "" : activeChat.peer;
 
     $("info-bio-label").textContent = kind === "dm" ? "О себе" : "Описание";
     $("info-bio-text").textContent = isFavorites(activeChat) ? "" : (activeChat.peer_bio || "Описание не указано");
+    $("info-bio-box").classList.toggle("hidden", isFavorites(activeChat));
+    $("info-footer-box").classList.toggle("hidden", isFavorites(activeChat));
 
     var isOwner = (kind !== "dm" && activeChat.owner === currentUser);
     $("info-owner-avatar-btns").classList.toggle("hidden", !isOwner);
@@ -1123,11 +1125,11 @@ document.addEventListener("DOMContentLoaded", function () {
     if (isOwner) $("info-bio-input").value = activeChat.peer_bio || "";
 
     if (kind === "dm") {
-      $("info-members-count").textContent = formatLastSeen(activeChat.peer_last_seen, Date.now());
+      $("info-members-count").textContent = isFavorites(activeChat) ? "" : formatLastSeen(activeChat.peer_last_seen, Date.now());
       $("info-members-section").classList.add("hidden");
       $("btn-leave-community").textContent = "Удалить переписку";
       openModal($("modal-room-info"));
-      api("/api/profile?handle=" + encodeURIComponent(activeChat.peer)).then(function (res) {
+      if (isFavorites(activeChat)) {} else api("/api/profile?handle=" + encodeURIComponent(activeChat.peer)).then(function (res) {
         if (res.ok && res.data.profile) {
           var p = res.data.profile;
           if (p.pub_key) cachePeerPubKey(p.handle, p.pub_key);
@@ -1458,7 +1460,7 @@ document.addEventListener("DOMContentLoaded", function () {
   }
 
   function favAvatarSvg() {
-    return '<svg viewBox="0 0 554 554" width="100%" height="100%" xmlns="http://www.w3.org/2000/svg"><rect width="554" height="554" fill="#63a9dd"/><path d="M165 115 H389 Q402 115 402 128 V425 L276 345 L150 425 V128 Q150 115 165 115 Z" fill="none" stroke="#ffffff" stroke-width="30" stroke-linejoin="round" stroke-linecap="round"/></svg>';
+    return '<svg viewBox="0 0 554 554" width="100%" height="100%" xmlns="http://www.w3.org/2000/svg"><rect width="554" height="554" fill="#63a9dd"/><g transform="translate(277 277) scale(0.72) translate(-277 -277)"><path d="M165 115 H389 Q402 115 402 128 V425 L276 345 L150 425 V128 Q150 115 165 115 Z" fill="none" stroke="#ffffff" stroke-width="30" stroke-linejoin="round" stroke-linecap="round"/></g></svg>';
   }
 
   function applyChatAvatar(el, chat) {
@@ -1646,7 +1648,8 @@ document.addEventListener("DOMContentLoaded", function () {
     var kind = activeChat.kind || "dm", name = displayChatName(activeChat);
     applyChatAvatar($("room-avatar"), activeChat);
     if (isFavorites(activeChat)) $("room-peer-name").textContent = name; else renderHandle($("room-peer-name"), activeChat.peer, name);
-    $("btn-clear-room").classList.toggle("hidden", kind !== "dm");
+    $("btn-clear-room").classList.toggle("hidden", kind !== "dm" || isFavorites(activeChat));
+    $("room-peer-status").classList.toggle("hidden", isFavorites(activeChat));
 
     if (kind === "dm") {
       var st = formatLastSeen(activeChat.peer_last_seen, now);
