@@ -422,3 +422,7 @@ input, textarea, [contenteditable="true"] {
   -webkit-user-select: text;
   user-select: text;
 }
+
+/* «Избранное»: название по центру относительно аватара */
+.settings-profile-card.fav-card { align-items: center; }
+.settings-profile-card.fav-card .settings-profile-info { display: flex; flex-direction: column; justify-content: center; }
