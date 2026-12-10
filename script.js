@@ -1110,12 +1110,12 @@ document.addEventListener("DOMContentLoaded", function () {
     var displayName = activeChat.title || activeChat.peer;
 
     $("info-modal-kind").textContent = kind === "channel" ? "Профиль канала" : kind === "group" ? "Профиль группы" : "Профиль пользователя";
-    renderAvatar($("info-avatar-preview"), displayName, activeChat.peer_avatar);
+    applyChatAvatar($("info-avatar-preview"), activeChat);
     renderHandle($("info-title-text"), activeChat.peer, displayName);
-    $("info-handle-text").textContent = activeChat.peer;
+    $("info-handle-text").textContent = isFavorites(activeChat) ? "" : activeChat.peer;
 
     $("info-bio-label").textContent = kind === "dm" ? "О себе" : "Описание";
-    $("info-bio-text").textContent = activeChat.peer_bio || "Описание не указано";
+    $("info-bio-text").textContent = isFavorites(activeChat) ? "" : (activeChat.peer_bio || "Описание не указано");
 
     var isOwner = (kind !== "dm" && activeChat.owner === currentUser);
     $("info-owner-avatar-btns").classList.toggle("hidden", !isOwner);
@@ -1133,8 +1133,8 @@ document.addEventListener("DOMContentLoaded", function () {
           if (p.pub_key) cachePeerPubKey(p.handle, p.pub_key);
           activeChat.peer_bio = p.bio || "";
           activeChat.peer_avatar = p.avatar || "";
-          renderAvatar($("info-avatar-preview"), p.handle, p.avatar);
-          $("info-bio-text").textContent = p.bio || "Описание не указано";
+          if (!isFavorites(activeChat)) renderAvatar($("info-avatar-preview"), p.handle, p.avatar);
+          if (!isFavorites(activeChat)) $("info-bio-text").textContent = p.bio || "Описание не указано";
           $("info-members-count").textContent = formatLastSeen(p.last_seen, res.data.server_time);
         }
       });
@@ -1152,8 +1152,8 @@ document.addEventListener("DOMContentLoaded", function () {
         activeChat.members_count = d.members_count;
         activeChat.peer_avatar = d.avatar || "";
         activeChat.peer_bio = d.bio || "";
-        renderAvatar($("info-avatar-preview"), displayName, d.avatar);
-        $("info-bio-text").textContent = d.bio || "Описание не указано";
+        if (!isFavorites(activeChat)) renderAvatar($("info-avatar-preview"), displayName, d.avatar);
+        if (!isFavorites(activeChat)) $("info-bio-text").textContent = d.bio || "Описание не указано";
         if (isOwner) $("info-bio-input").value = d.bio || "";
         $("info-members-count").textContent = formatMembersCount(d.members_count, kind);
 
@@ -1457,6 +1457,16 @@ document.addEventListener("DOMContentLoaded", function () {
     return !!chat && (chat.kind || "dm") === "dm" && chat.peer === currentUser;
   }
 
+  function favAvatarSvg() {
+    return '<svg viewBox="0 0 554 554" width="100%" height="100%" xmlns="http://www.w3.org/2000/svg"><rect width="554" height="554" fill="#63a9dd"/><path d="M165 115 H389 Q402 115 402 128 V425 L276 345 L150 425 V128 Q150 115 165 115 Z" fill="none" stroke="#ffffff" stroke-width="30" stroke-linejoin="round" stroke-linecap="round"/></svg>';
+  }
+
+  function applyChatAvatar(el, chat) {
+    if (!el) return;
+    if (isFavorites(chat)) { el.innerHTML = favAvatarSvg(); return; }
+    renderAvatar(el, displayChatName(chat), chat.peer_avatar);
+  }
+
   function displayChatName(chat) {
     return isFavorites(chat) ? "Избранное" : (chat.title || chat.peer);
   }
@@ -1634,19 +1644,19 @@ document.addEventListener("DOMContentLoaded", function () {
   function applyRoomHeader(now) {
     if (!activeChat) return;
     var kind = activeChat.kind || "dm", name = displayChatName(activeChat);
-    renderAvatar($("room-avatar"), name, activeChat.peer_avatar);
-    renderHandle($("room-peer-name"), activeChat.peer, name);
+    applyChatAvatar($("room-avatar"), activeChat);
+    if (isFavorites(activeChat)) $("room-peer-name").textContent = name; else renderHandle($("room-peer-name"), activeChat.peer, name);
     $("btn-clear-room").classList.toggle("hidden", kind !== "dm");
 
     if (kind === "dm") {
       var st = formatLastSeen(activeChat.peer_last_seen, now);
-      $("room-peer-status").textContent = st;
+      if (!isFavorites(activeChat)) $("room-peer-status").textContent = st;
       $("room-peer-status").classList.toggle("online", st === "в сети");
       $("channel-readonly-bar").classList.add("hidden");
       $("composer-form").classList.remove("hidden");
     } else {
       $("room-peer-status").classList.remove("online");
-      $("room-peer-status").textContent = activeChat.peer + " • " + formatMembersCount(activeChat.members_count || 1, kind);
+      if (!isFavorites(activeChat)) $("room-peer-status").textContent = activeChat.peer + " • " + formatMembersCount(activeChat.members_count || 1, kind);
 
       var actionBtn = $("btn-channel-bar-action");
       if (!activeChat.subscribed) {
@@ -1674,14 +1684,14 @@ document.addEventListener("DOMContentLoaded", function () {
       var row = document.createElement("div");
       row.className = "chat-row" + (activeChat && activeChat.room_id === chat.room_id ? " active" : "");
 
-      var av = document.createElement("div"); av.className = "m3-avatar"; renderAvatar(av, name, chat.peer_avatar);
+      var av = document.createElement("div"); av.className = "m3-avatar"; applyChatAvatar(av, chat);
       var tb = document.createElement("div"); tb.className = "chat-row-text";
-      var nm = document.createElement("div"); nm.className = "chat-row-name"; renderHandle(nm, chat.peer, name);
+      var nm = document.createElement("div"); nm.className = "chat-row-name"; if (isFavorites(chat)) nm.textContent = name; else renderHandle(nm, chat.peer, name);
       if (kind !== "dm") {
         var pill = document.createElement("span"); pill.className = "kind-pill"; pill.textContent = kind === "channel" ? "Канал" : "Группа"; nm.appendChild(pill);
       }
       var sub = document.createElement("div"); sub.className = "chat-row-sub";
-      sub.textContent = kind === "dm" ? formatLastSeen(chat.peer_last_seen, chat.server_time) : (chat.peer + " • " + formatMembersCount(chat.members_count || 1, kind));
+      sub.textContent = isFavorites(chat) ? "" : (kind === "dm" ? formatLastSeen(chat.peer_last_seen, chat.server_time) : (chat.peer + " • " + formatMembersCount(chat.members_count || 1, kind)));
 
       tb.appendChild(nm); tb.appendChild(sub); row.appendChild(av); row.appendChild(tb);
       attachChatLongPress(row, chat);
@@ -1747,7 +1757,7 @@ document.addEventListener("DOMContentLoaded", function () {
         }
         if (typeof d.members_count === "number" && (activeChat.kind === "channel" || activeChat.kind === "group")) {
           activeChat.members_count = d.members_count;
-          $("room-peer-status").textContent = activeChat.peer + " • " + formatMembersCount(d.members_count, activeChat.kind);
+          if (!isFavorites(activeChat)) $("room-peer-status").textContent = activeChat.peer + " • " + formatMembersCount(d.members_count, activeChat.kind);
         }
         (d.messages || []).forEach(function (row) {
           if (row.id <= lastId) return;
