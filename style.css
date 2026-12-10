@@ -408,3 +408,17 @@ button, a, input, textarea, select, [role="button"] { outline: none; }
 /* Аватарка в списке аккаунтов: фото обрезается по кругу */
 .acc-avatar { overflow: hidden; position: relative; }
 .acc-avatar img { width: 100%; height: 100%; object-fit: cover; border-radius: 50%; display: block; }
+
+/* Запрет выделения текста: везде, кроме сообщений, постов и полей ввода */
+html, body, * {
+  -webkit-user-select: none;
+  user-select: none;
+}
+.msg-bubble, .msg-bubble * {
+  -webkit-user-select: text;
+  user-select: text;
+}
+input, textarea, [contenteditable="true"] {
+  -webkit-user-select: text;
+  user-select: text;
+}
