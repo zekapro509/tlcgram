@@ -1113,6 +1113,7 @@ document.addEventListener("DOMContentLoaded", function () {
     applyChatAvatar($("info-avatar-preview"), activeChat);
     if (isFavorites(activeChat)) $("info-title-text").textContent = displayChatName(activeChat); else renderHandle($("info-title-text"), activeChat.peer, displayName);
     $("info-handle-text").textContent = (isFavorites(activeChat) || kind === "dm") ? "" : activeChat.peer;
+    document.querySelector("#modal-room-info .settings-profile-card").classList.toggle("fav-card", isFavorites(activeChat));
 
     $("info-bio-label").textContent = kind === "dm" ? "О себе" : "Описание";
     $("info-bio-text").textContent = isFavorites(activeChat) ? "" : (activeChat.peer_bio || "Описание не указано");
