@@ -21,10 +21,8 @@
         <button type="button" id="btn-tab-register" class="seg-btn">Зарегистрироваться</button>
       </div>
 
-      <div id="auth-saved-wrap" class="saved-accounts-wrap hidden">
-        <div class="m3-label">Сохранённые аккаунты</div>
-        <div id="auth-saved-list" class="saved-chips"></div>
-      </div>
+
+      <button type="button" id="btn-back-to-app" class="m3-btn-text hidden">← Назад</button>
 
       <form id="form-login" class="auth-form">
         <label class="m3-label" for="login-user">Юзернейм</label>
@@ -308,24 +306,13 @@
   <div id="modal-switch-account" class="m3-backdrop">
     <div class="m3-dialog">
       <div class="dialog-head">
-        <h3>Сменить аккаунт</h3>
+        <h3>Аккаунты</h3>
         <button type="button" class="m3-icon btn-close-modal" data-icon="close"></button>
       </div>
-      <form id="form-switch-account" class="dialog-body">
-        <div id="switch-saved-wrap" class="saved-accounts-wrap hidden">
-          <div class="m3-label">Аккаунты на устройстве</div>
-          <div id="switch-saved-list" class="saved-chips"></div>
-        </div>
-        <label class="m3-label" for="switch-user">Юзернейм</label>
-        <div class="m3-at-box"><span class="at-sign">@</span><input type="text" id="switch-user" placeholder="username" autocomplete="username" /></div>
-        <label class="m3-label" for="switch-pass">Пароль от аккаунта</label>
-        <input type="password" id="switch-pass" class="m3-input" placeholder="Введите пароль" autocomplete="current-password" />
-        <div id="switch-msg" class="m3-error"></div>
-        <div class="dialog-foot">
-          <button type="button" class="m3-btn-text btn-close-modal">Отмена</button>
-          <button type="submit" id="btn-switch-submit" class="m3-btn-primary">Войти</button>
-        </div>
-      </form>
+      <div class="dialog-body">
+        <div id="switch-accounts-list" class="acc-list"></div>
+        <button type="button" id="btn-add-account" class="m3-btn-tonal">+ Добавить аккаунт</button>
+      </div>
     </div>
   </div>
 
