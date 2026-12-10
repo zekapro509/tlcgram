@@ -38,7 +38,7 @@ document.addEventListener("DOMContentLoaded", function () {
     image: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"></rect><circle cx="8.5" cy="8.5" r="1.5"></circle><polyline points="21 15 16 10 5 21"></polyline></svg>',
     file: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg>',
     clip: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"></path></svg>',
-    send: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"></line><polyline points="5 12 12 5 19 12"></polyline></svg>',
+    send: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"></line><polygon points="22 2 15 22 11 13 2 9 22 2"></polygon></svg>',
     reply: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 17 4 12 9 7"></polyline><path d="M20 18v-2a4 4 0 0 0-4-4H4"></path></svg>',
     copy: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>',
     forward: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 17 20 12 15 7"></polyline><path d="M4 18v-2a4 4 0 0 1 4-4h12"></path></svg>',
@@ -1255,6 +1255,7 @@ document.addEventListener("DOMContentLoaded", function () {
   }
 
   function promptDeleteChat(chat) {
+    if (isFavorites(chat)) return;
     chatToDeleteTarget = chat;
     var kind = chat.kind || "dm";
     var name = chat.title || chat.peer;
@@ -1401,6 +1402,7 @@ document.addEventListener("DOMContentLoaded", function () {
         return promise.then(function () {
           pInp.value = "";
           myAvatar = res.data.avatar || "";
+          saveAvatarLocal(res.data.username, myAvatar);
           myBio = res.data.bio || "";
           if (onOk) onOk();
           showMainApp(res.data.username);
@@ -1451,6 +1453,19 @@ document.addEventListener("DOMContentLoaded", function () {
     $("btn-back-to-app").classList.add("hidden");
   }
 
+  function isFavorites(chat) {
+    return !!chat && (chat.kind || "dm") === "dm" && chat.peer === currentUser;
+  }
+
+  function displayChatName(chat) {
+    return isFavorites(chat) ? "Избранное" : (chat.title || chat.peer);
+  }
+
+  function saveAvatarLocal(username, url) {
+    var n = normAt(username);
+    if (n) localStorage.setItem("tlcgram_avatar_" + n, url || "");
+  }
+
   function accountColor(name) {
     var h = 0;
     for (var i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) >>> 0;
@@ -1471,13 +1486,14 @@ document.addEventListener("DOMContentLoaded", function () {
       return;
     }
     accs.forEach(function (n) {
+      var url = n === currentUser ? myAvatar : (localStorage.getItem("tlcgram_avatar_" + n) || "");
       var row = document.createElement("button");
       row.type = "button";
       row.className = "acc-row" + (n === currentUser ? " current" : "");
       var av = document.createElement("span");
       av.className = "acc-avatar";
-      av.style.background = accountColor(n);
-      av.textContent = n.replace("@", "").charAt(0).toUpperCase();
+      renderAvatar(av, n, url);
+      if (!url) av.style.background = accountColor(n);
       var name = document.createElement("span");
       name.className = "acc-name";
       name.textContent = n;
@@ -1594,7 +1610,7 @@ document.addEventListener("DOMContentLoaded", function () {
     if (!currentUser) return;
     api("/api/chats?username=" + encodeURIComponent(currentUser)).then(function (res) {
       if (!res.ok) return;
-      if (typeof res.data.my_avatar === "string") myAvatar = res.data.my_avatar;
+      if (typeof res.data.my_avatar === "string") { myAvatar = res.data.my_avatar; saveAvatarLocal(currentUser, myAvatar); }
       if (typeof res.data.my_bio === "string") myBio = res.data.my_bio;
       chats = res.data.chats || [];
       chats.forEach(function (c) {
@@ -1617,7 +1633,7 @@ document.addEventListener("DOMContentLoaded", function () {
 
   function applyRoomHeader(now) {
     if (!activeChat) return;
-    var kind = activeChat.kind || "dm", name = activeChat.title || activeChat.peer;
+    var kind = activeChat.kind || "dm", name = displayChatName(activeChat);
     renderAvatar($("room-avatar"), name, activeChat.peer_avatar);
     renderHandle($("room-peer-name"), activeChat.peer, name);
     $("btn-clear-room").classList.toggle("hidden", kind !== "dm");
@@ -1654,7 +1670,7 @@ document.addEventListener("DOMContentLoaded", function () {
     var box = $("chats-container"); box.innerHTML = "";
     if (!chats.length) { box.innerHTML = '<div class="empty-chats">Пока нет чатов, групп или каналов</div>'; return; }
     chats.forEach(function (chat) {
-      var kind = chat.kind || "dm", name = chat.title || chat.peer;
+      var kind = chat.kind || "dm", name = displayChatName(chat);
       var row = document.createElement("div");
       row.className = "chat-row" + (activeChat && activeChat.room_id === chat.room_id ? " active" : "");
 
@@ -2088,6 +2104,7 @@ document.addEventListener("DOMContentLoaded", function () {
       if (r.ok) {
         if (cropTargetMode === "profile") {
           myAvatar = dataUrl;
+          saveAvatarLocal(currentUser, dataUrl);
           renderAvatar($("settings-avatar-preview"), currentUser, myAvatar);
           $("btn-remove-avatar").classList.remove("hidden");
         } else if (activeChat) {
@@ -2105,6 +2122,7 @@ document.addEventListener("DOMContentLoaded", function () {
       .then(function (r) {
         if (r.ok) {
           myAvatar = "";
+          saveAvatarLocal(currentUser, "");
           renderAvatar($("settings-avatar-preview"), currentUser, "");
           $("btn-remove-avatar").classList.add("hidden");
           syncChats();
