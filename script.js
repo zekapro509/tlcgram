@@ -1412,10 +1412,6 @@ document.addEventListener("DOMContentLoaded", function () {
 
   $("form-login").onsubmit = function (e) { e.preventDefault(); authSubmit("/api/auth/login", $("login-user"), $("login-pass"), $("login-msg")); };
   $("form-register").onsubmit = function (e) { e.preventDefault(); authSubmit("/api/auth/register", $("reg-user"), $("reg-pass"), $("reg-msg")); };
-  $("form-switch-account").onsubmit = function (e) {
-    e.preventDefault();
-    authSubmit("/api/auth/login", $("switch-user"), $("switch-pass"), $("switch-msg"), function () { closeAllModals(); });
-  };
 
   function showMainApp(username) {
     closeAllModals();
@@ -1452,15 +1448,81 @@ document.addEventListener("DOMContentLoaded", function () {
     currentUser = ""; myPrivKey = null; myPubKey = null; roomKeysCache = {}; activeChat = null; chats = []; closeAllModals();
     $("chat-room").classList.remove("closing");
     $("main-app").classList.add("hidden"); $("auth-screen").classList.remove("hidden");
-    var saved = getSavedAccounts();
-    $("auth-saved-wrap").classList.toggle("hidden", !saved.length);
-    $("auth-saved-list").innerHTML = "";
-    saved.forEach(function (acc) {
-      var c = document.createElement("button"); c.type = "button"; c.className = "saved-chip"; c.textContent = acc;
-      c.onclick = function () { $("btn-tab-login").click(); $("login-user").value = cleanHandle(acc); $("login-pass").focus(); };
-      $("auth-saved-list").appendChild(c);
+    $("btn-back-to-app").classList.add("hidden");
+  }
+
+  function accountColor(name) {
+    var h = 0;
+    for (var i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) >>> 0;
+    return "hsl(" + (h % 360) + " 45% 42%)";
+  }
+
+  // Аккаунты, для которых есть и сессия, и локальный ключ: в них можно войти без пароля
+  function readySwitchAccounts() {
+    return getSavedAccounts().filter(function (n) { return getSessionCreds(n) && loadLocalPrivKey(n); });
+  }
+
+  function renderSwitchList() {
+    var list = $("switch-accounts-list");
+    list.innerHTML = "";
+    var accs = readySwitchAccounts();
+    if (!accs.length) {
+      list.innerHTML = '<div class="empty-chats">На этом устройстве пока нет аккаунтов</div>';
+      return;
+    }
+    accs.forEach(function (n) {
+      var row = document.createElement("button");
+      row.type = "button";
+      row.className = "acc-row" + (n === currentUser ? " current" : "");
+      var av = document.createElement("span");
+      av.className = "acc-avatar";
+      av.style.background = accountColor(n);
+      av.textContent = n.replace("@", "").charAt(0).toUpperCase();
+      var name = document.createElement("span");
+      name.className = "acc-name";
+      name.textContent = n;
+      row.appendChild(av);
+      row.appendChild(name);
+      if (n === currentUser) {
+        var mark = document.createElement("span");
+        mark.className = "acc-mark";
+        mark.textContent = "●";
+        row.appendChild(mark);
+      }
+      row.onclick = function () { switchToAccount(n); };
+      list.appendChild(row);
     });
   }
+
+  function switchToAccount(n) {
+    closeAllModals();
+    if (n === currentUser) return;
+    $("auth-screen").classList.add("hidden");
+    $("btn-back-to-app").classList.add("hidden");
+    activeChat = null;
+    roomKeysCache = {};
+    peerPubKeys = {};
+    myPrivKey = null;
+    myPubKey = null;
+    $("messages-list").innerHTML = "";
+    localStorage.setItem("tlcgram_active_user", n);
+    showMainApp(n);
+  }
+
+  function openAddAccount() {
+    closeAllModals();
+    $("main-app").classList.add("hidden");
+    $("auth-screen").classList.remove("hidden");
+    $("btn-back-to-app").classList.remove("hidden");
+    $("btn-tab-login").click();
+  }
+
+  $("btn-add-account").onclick = openAddAccount;
+  $("btn-back-to-app").onclick = function () {
+    $("auth-screen").classList.add("hidden");
+    $("btn-back-to-app").classList.add("hidden");
+    $("main-app").classList.remove("hidden");
+  };
 
   function openSettings() {
     var logged = !!currentUser;
@@ -1493,7 +1555,7 @@ document.addEventListener("DOMContentLoaded", function () {
     }
     showAuthScreen();
   };
-  $("btn-open-switch").onclick = function () { openModal($("modal-switch-account")); };
+  $("btn-open-switch").onclick = function () { renderSwitchList(); openModal($("modal-switch-account")); };
 
   $("btn-save-settings").onclick = function () {
     serverUrl = setServerUrl($("settings-server").value);
