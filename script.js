@@ -1111,7 +1111,7 @@ document.addEventListener("DOMContentLoaded", function () {
 
     $("info-modal-kind").textContent = isFavorites(activeChat) ? "Информация" : (kind === "channel" ? "Профиль канала" : kind === "group" ? "Профиль группы" : "Профиль пользователя");
     applyChatAvatar($("info-avatar-preview"), activeChat);
-    if (isFavorites(activeChat)) $("info-title-text").textContent = displayName; else renderHandle($("info-title-text"), activeChat.peer, displayName);
+    if (isFavorites(activeChat)) $("info-title-text").textContent = displayChatName(activeChat); else renderHandle($("info-title-text"), activeChat.peer, displayName);
     $("info-handle-text").textContent = isFavorites(activeChat) ? "" : activeChat.peer;
 
     $("info-bio-label").textContent = kind === "dm" ? "О себе" : "Описание";
