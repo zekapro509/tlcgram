@@ -16,7 +16,6 @@ document.addEventListener("DOMContentLoaded", function () {
     el.textContent = msg;
   }
   window.addEventListener("error", function (e) { dbgShow("JS: " + e.message + " (стр. " + e.lineno + ")"); });
-  window.addEventListener("unhandledrejection", function (e) { dbgShow("Promise: " + (e.reason && e.reason.message || e.reason)); });
   var MAX_PHOTO_PIXELS = 12000000;
   var MAX_FILE_BYTES = 10 * 1024 * 1024;
   var SPECIAL_BADGES = {
@@ -274,10 +273,7 @@ document.addEventListener("DOMContentLoaded", function () {
     }
 
     var reqOpts = Object.assign({}, opts, { method: method, headers: headers });
-    return fetch(serverUrl + path, reqOpts).catch(function (e) {
-      dbgShow("Нет связи: " + method + " " + path + "\nСервер: " + serverUrl + "\n" + (e && e.message ? e.message : e) + "\n(CORS, http/https или сервер недоступен)");
-      throw e;
-    }).then(function (r) {
+    return fetch(serverUrl + path, reqOpts).then(function (r) {
       if (!r.ok && path !== "/api/ping") {
         r.clone().text().then(function (t) {
           dbgShow("Ошибка " + r.status + ": " + method + " " + path + "\n" + t.slice(0, 300) + (r.status === 401 ? "\n(401: проверь время на устройстве и войди заново)" : ""));
