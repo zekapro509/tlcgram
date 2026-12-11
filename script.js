@@ -150,7 +150,7 @@ document.addEventListener("DOMContentLoaded", function () {
     if (window.crypto && crypto.getRandomValues) {
       crypto.getRandomValues(b);
     } else {
-      for (var i = 0; i < n; i++) b[i] = Math.floor(Math.random() * 256);
+      throw new Error("Нет crypto.getRandomValues: ключи создать нельзя");
     }
     return b;
   }
@@ -698,25 +698,36 @@ document.addEventListener("DOMContentLoaded", function () {
     var peerPub = getPeerPubKeyBytes(peerHandle);
     if (!peerPub) throw new Error("Публичный ключ собеседника не найден");
 
-    var salt = randBytes(16);
-    var ephPriv = hkdfSha256(myPrivKey, salt, textEnc.encode("tlcgram-eph-v2"), 32);
-    ephPriv[0] &= 248; ephPriv[31] &= 127; ephPriv[31] |= 64;
-    var ephPub = x25519PublicKey(ephPriv);
+    // v3: две отдельные копии сообщения, каждая с одноразовым ключом.
+    // Одноразовый приватный ключ сразу забывается, поэтому долгосрочный ключ
+    // одного участника не позволяет расшифровать всю переписку.
+    var myPub = x25519PublicKey(myPrivKey);
+    var aadDm3 = textEnc.encode("v3|dm|" + roomId + "|" + currentUser);
 
-    var staticShared = x25519(myPrivKey, peerPub);
-    var ephShared = x25519(ephPriv, peerPub);
-    var msgKey = hkdfSha256(concatBytes(staticShared, ephShared), salt, textEnc.encode("tlcgram-dm-msg-v2|" + roomId), 32);
-    var aadDm = textEnc.encode("v2|dm|" + roomId + "|" + currentUser);
-    var sealedDm = aeadEncrypt(msgKey, iv, plain, aadDm);
+    // копия для собеседника
+    var ephR = randBytes(32); ephR[0] &= 248; ephR[31] &= 127; ephR[31] |= 64;
+    var saltR = randBytes(16), ivR = randBytes(12);
+    var keyR = hkdfSha256(x25519(ephR, peerPub), saltR, textEnc.encode("tlcgram-dm-msg-v3|" + roomId), 32);
+    var dataR = aeadEncrypt(keyR, ivR, plain, aadDm3);
+
+    // копия для себя (нужна, чтобы видеть свою историю)
+    var ephS = randBytes(32); ephS[0] &= 248; ephS[31] &= 127; ephS[31] |= 64;
+    var saltS = randBytes(16), ivS = randBytes(12);
+    var keyS = hkdfSha256(x25519(ephS, myPub), saltS, textEnc.encode("tlcgram-dm-msg-v3|" + roomId), 32);
+    var dataS = aeadEncrypt(keyS, ivS, plain, aadDm3);
 
     return {
-      v: 2,
+      v: 3,
       t: "dm",
       sender: currentUser,
-      epk: toB64(ephPub),
-      salt: toB64(salt),
-      iv: toB64(iv),
-      data: toB64(sealedDm)
+      epk: toB64(x25519PublicKey(ephR)),
+      salt: toB64(saltR),
+      iv: toB64(ivR),
+      data: toB64(dataR),
+      sepk: toB64(x25519PublicKey(ephS)),
+      ssalt: toB64(saltS),
+      siv: toB64(ivS),
+      sdata: toB64(dataS)
     };
   }
 
@@ -728,7 +739,7 @@ document.addEventListener("DOMContentLoaded", function () {
       var lplain = lcipher.map(function (b, k) { return b ^ lkey[k % 32] ^ liv[k % 16]; });
       return JSON.parse(textDec.decode(lplain));
     }
-    if (p.v !== 2 || !myPrivKey) throw new Error("Unsupported version or locked key");
+    if ((p.v !== 2 && p.v !== 3) || !myPrivKey) throw new Error("Unsupported version or locked key");
 
     var iv = fromB64(p.iv);
     var sealed = fromB64(p.data);
@@ -756,6 +767,17 @@ document.addEventListener("DOMContentLoaded", function () {
     }
     var peerPub = getPeerPubKeyBytes(peerHandle);
     if (!peerPub) throw new Error("Нет публичного ключа собеседника");
+
+    if (p.v === 3) {
+      var isMine3 = p.sender === currentUser;
+      var ss3 = x25519(myPrivKey, fromB64(isMine3 ? p.sepk : p.epk));
+      var key3 = hkdfSha256(ss3, fromB64(isMine3 ? p.ssalt : p.salt), textEnc.encode("tlcgram-dm-msg-v3|" + roomId), 32);
+      var plain3 = aeadDecrypt(key3, fromB64(isMine3 ? p.siv : p.iv), fromB64(isMine3 ? p.sdata : p.data),
+        textEnc.encode("v3|dm|" + roomId + "|" + String(p.sender || "")));
+      var obj3 = JSON.parse(textDec.decode(plain3));
+      obj3.sender = p.sender || obj3.sender;
+      return obj3;
+    }
 
     var salt = fromB64(p.salt);
     var staticShared = x25519(myPrivKey, peerPub);
@@ -1114,6 +1136,11 @@ document.addEventListener("DOMContentLoaded", function () {
     if (isFavorites(activeChat)) $("info-title-text").textContent = displayChatName(activeChat); else renderHandle($("info-title-text"), activeChat.peer, displayName);
     $("info-handle-text").textContent = (isFavorites(activeChat) || kind === "dm") ? "" : activeChat.peer;
     document.querySelector("#modal-room-info .settings-profile-card").classList.toggle("fav-card", isFavorites(activeChat));
+    var fpEl = $("info-fingerprint");
+    if (fpEl) {
+      var fpPeer = (kind === "dm" && !isFavorites(activeChat)) ? getPeerPubKeyBytes(activeChat.peer) : null;
+      fpEl.textContent = (fpPeer && myPrivKey) ? "Отпечаток ключа: " + fingerprintText(x25519PublicKey(myPrivKey), fpPeer) : "";
+    }
 
     $("info-bio-label").textContent = kind === "dm" ? "О себе" : "Описание";
     $("info-bio-text").textContent = isFavorites(activeChat) ? "" : (activeChat.peer_bio || "Описание не указано");
@@ -1468,6 +1495,13 @@ document.addEventListener("DOMContentLoaded", function () {
     if (!el) return;
     if (isFavorites(chat)) { el.innerHTML = favAvatarSvg(); return; }
     renderAvatar(el, displayChatName(chat), chat.peer_avatar);
+  }
+
+  function fingerprintText(a, b) {
+    var cmp = 0;
+    for (var i = 0; i < 32; i++) { if (a[i] !== b[i]) { cmp = a[i] < b[i] ? -1 : 1; break; } }
+    var both = cmp <= 0 ? concatBytes(a, b) : concatBytes(b, a);
+    return toHex(sha256(both)).slice(0, 32).match(/.{1,4}/g).join(" ");
   }
 
   function displayChatName(chat) {
