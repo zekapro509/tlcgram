@@ -426,3 +426,16 @@ input, textarea, [contenteditable="true"] {
 /* «Избранное»: название по центру относительно аватара */
 .settings-profile-card.fav-card { align-items: center; }
 .settings-profile-card.fav-card .settings-profile-info { display: flex; flex-direction: column; justify-content: center; }
+
+/* Контекстное меню участника группы/канала */
+.member-menu {
+  position: fixed; z-index: 9999; min-width: 160px; padding: 6px;
+  background: var(--surf-highest, #2b2d33); border-radius: 12px;
+  box-shadow: 0 8px 24px rgba(0,0,0,0.4); display: flex; flex-direction: column;
+}
+.member-menu button {
+  background: none; border: none; color: var(--text, #e6e6e6);
+  padding: 10px 14px; text-align: left; font-size: 15px; border-radius: 8px; cursor: pointer;
+}
+.member-menu button:active { background: var(--surf-high, #3a3d45); }
+.member-menu button.danger { color: #ff6b6b; }
