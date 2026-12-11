@@ -997,9 +997,10 @@ document.addEventListener("DOMContentLoaded", function () {
 
   function closeCtxMenu() {
     var el = $("msg-context-backdrop");
-    if (!el.classList.contains("open")) return;
-    el.classList.remove("open");
+    if (!el.classList.contains("open") || el.classList.contains("closing")) return;
+    el.classList.add("closing");
     removeNavLayer("ctx");
+    setTimeout(function () { el.classList.remove("open", "closing"); }, 160);
   }
 
   function closeAllModals() {

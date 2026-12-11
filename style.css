@@ -509,3 +509,15 @@ input, textarea, [contenteditable="true"] {
 @media (hover: none) {
   .chat-row:not(.active):hover { background: transparent; }
 }
+
+/* Закрытие меню сообщений: только opacity и transform, без смены слоёв на лету */
+.msg-ctx-backdrop, .msg-ctx-menu { will-change: opacity, transform; }
+.msg-ctx-backdrop.closing { pointer-events: none; }
+.msg-ctx-backdrop.closing .msg-ctx-menu {
+  animation: msgMenuOut 0.16s cubic-bezier(0.2, 0, 0, 1) both;
+}
+.msg-ctx-backdrop.closing { opacity: 0; transition: opacity 0.16s ease; }
+@keyframes msgMenuOut {
+  from { opacity: 1; transform: scale(1); }
+  to { opacity: 0; transform: scale(0.92); }
+}
