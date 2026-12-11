@@ -1126,6 +1126,51 @@ document.addEventListener("DOMContentLoaded", function () {
   // ==========================================
   // 2. ПРОФИЛЬ ПО КЛИКУ НА ЮЗЕРНЕЙМ / ШАПКУ
   // ==========================================
+  var memberMenuEl = null;
+  function closeMemberMenu() { if (memberMenuEl) { memberMenuEl.remove(); memberMenuEl = null; } }
+  document.addEventListener("click", closeMemberMenu);
+
+  function writeToMember(username) {
+    api("/api/chats", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ me: currentUser, peer: username, preview: false }) }).then(function (res) {
+      if (!res.ok || !res.data || !res.data.chat) return;
+      closeAllModals();
+      openRoom(res.data.chat);
+    });
+  }
+
+  function kickMember(username) {
+    if (!activeChat) return;
+    api("/api/communities/kick", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ room_id: activeChat.room_id, username: username }) }).then(function (res) {
+      if (res.ok) openRoomInfoModal();
+    });
+  }
+
+  function openMemberMenu(x, y, username, canKick) {
+    closeMemberMenu();
+    var m = document.createElement("div");
+    m.className = "member-menu";
+    m.style.left = Math.max(8, Math.min(x, window.innerWidth - 180)) + "px";
+    m.style.top = Math.max(8, Math.min(y, window.innerHeight - 130)) + "px";
+    var bWrite = document.createElement("button");
+    bWrite.type = "button";
+    bWrite.textContent = "Написать";
+    bWrite.onclick = function (e) { e.stopPropagation(); closeMemberMenu(); writeToMember(username); };
+    m.appendChild(bWrite);
+    if (canKick) {
+      var bKick = document.createElement("button");
+      bKick.type = "button";
+      bKick.className = "danger";
+      bKick.textContent = "Выгнать";
+      bKick.onclick = function (e) { e.stopPropagation(); closeMemberMenu(); kickMember(username); };
+      m.appendChild(bKick);
+    }
+    m.addEventListener("click", function (e) { e.stopPropagation(); });
+    document.body.appendChild(m);
+    memberMenuEl = m;
+  }
+
   function openRoomInfoModal() {
     if (!activeChat) return;
     var kind = activeChat.kind || "dm";
@@ -1198,6 +1243,18 @@ document.addEventListener("DOMContentLoaded", function () {
           roleSpan.textContent = m.username === d.owner ? "владелец" : (kind === "channel" ? "подписчик" : "участник");
           r.appendChild(uSpan);
           r.appendChild(roleSpan);
+          if (m.username !== currentUser) {
+            var canKick = (activeChat && activeChat.owner === currentUser) && m.username !== d.owner;
+            var openM = function (x, y) { openMemberMenu(x, y, m.username, canKick); };
+            r.oncontextmenu = function (e) { e.preventDefault(); openM(e.clientX, e.clientY); };
+            var pressTimer = null;
+            r.addEventListener("touchstart", function (e) {
+              var t = e.touches[0];
+              pressTimer = setTimeout(function () { openM(t.clientX, t.clientY); }, 450);
+            }, { passive: true });
+            r.addEventListener("touchmove", function () { clearTimeout(pressTimer); }, { passive: true });
+            r.addEventListener("touchend", function () { clearTimeout(pressTimer); });
+          }
           ml.appendChild(r);
         });
       });
@@ -2201,58 +2258,4 @@ document.addEventListener("DOMContentLoaded", function () {
       isPanning = false;
       pinchDist = touchDist(e.touches[0], e.touches[1]);
       pinchScale = zoomScale;
-    } else if (e.touches.length === 1) {
-      var now = Date.now();
-      if (now - lastTap < 300) {
-        if (zoomScale > 1) resetPhotoTransform();
-        else { zoomScale = 2.5; applyPhotoTransform(); }
-        lastTap = 0;
-        return;
-      }
-      lastTap = now;
-      if (zoomScale > 1) {
-        isPanning = true;
-        dragX = e.touches[0].clientX;
-        dragY = e.touches[0].clientY;
-        origX = panX;
-        origY = panY;
-      }
-    }
-  }, { passive: false });
-
-  stage.addEventListener("touchmove", function (e) {
-    if (e.touches.length === 2 && pinchDist > 0) {
-      e.preventDefault();
-      zoomScale = Math.min(6, Math.max(1, pinchScale * (touchDist(e.touches[0], e.touches[1]) / pinchDist)));
-      if (zoomScale === 1) { panX = 0; panY = 0; }
-      applyPhotoTransform();
-    } else if (e.touches.length === 1 && isPanning && zoomScale > 1) {
-      e.preventDefault();
-      panX = origX + (e.touches[0].clientX - dragX);
-      panY = origY + (e.touches[0].clientY - dragY);
-      applyPhotoTransform();
-    }
-  }, { passive: false });
-
-  stage.addEventListener("touchend", function (e) {
-    if (e.touches.length < 2) pinchDist = 0;
-    if (e.touches.length === 0) isPanning = false;
-  });
-
-  stage.addEventListener("wheel", function (e) {
-    e.preventDefault();
-    zoomScale = Math.min(6, Math.max(1, zoomScale + (e.deltaY < 0 ? 0.25 : -0.25)));
-    if (zoomScale === 1) { panX = 0; panY = 0; }
-    applyPhotoTransform();
-  }, { passive: false });
-
-  document.querySelectorAll(".btn-close-modal").forEach(function (b) {
-    b.onclick = function () { closeModal(b.closest(".m3-backdrop")); };
-  });
-  document.querySelectorAll(".m3-backdrop").forEach(function (bd) {
-    bd.onclick = function (e) { if (e.target === bd) closeModal(bd); };
-  });
-
-  var remembered = normAt(localStorage.getItem("tlcgram_active_user") || "");
-  if (remembered && getSessionCreds(remembered) && loadLocalPrivKey(remembered)) showMainApp(remembered); else showAuthScreen();
-});
+    
