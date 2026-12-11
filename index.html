@@ -8,7 +8,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, interactive-widget=resizes-content" />
   <meta name="theme-color" content="#111318" />
   <title>tlcgram</title>
-  <link rel="stylesheet" href="style.css?v=22" />
+  <link rel="stylesheet" href="style.css?v=23" />
 </head>
 <body>
   <!-- Экран входа и регистрации -->
@@ -388,6 +388,13 @@
     </div>
   </div>
 
-  <script src="script.js?v=22"></script>
+  <script type="module">
+    // Pinned, audited implementation of FIPS 203 ML-KEM-768.
+    // New-message sending fails closed if this dependency cannot be loaded.
+    window.tlcgramMlKemReady = import("https://esm.sh/@noble/post-quantum@0.8.0/ml-kem.js?bundle")
+      .then(function (mod) { window.tlcgramMlKem = mod.ml_kem768; })
+      .catch(function (err) { console.error("ML-KEM-768 load failed", err); throw err; });
+  </script>
+  <script src="script.js?v=23"></script>
 </body>
 </html>

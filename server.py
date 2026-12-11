@@ -160,6 +160,10 @@ def init_db():
             enc_priv_key TEXT NOT NULL DEFAULT '',
             key_salt TEXT NOT NULL DEFAULT '',
             key_iv TEXT NOT NULL DEFAULT '',
+            pq_pub_key TEXT NOT NULL DEFAULT '',
+            pq_enc_priv_key TEXT NOT NULL DEFAULT '',
+            pq_key_salt TEXT NOT NULL DEFAULT '',
+            pq_key_iv TEXT NOT NULL DEFAULT '',
             created_at INTEGER NOT NULL,
             last_seen INTEGER NOT NULL
         );
@@ -213,6 +217,10 @@ def init_db():
         ("users", "enc_priv_key"),
         ("users", "key_salt"),
         ("users", "key_iv"),
+        ("users", "pq_pub_key"),
+        ("users", "pq_enc_priv_key"),
+        ("users", "pq_key_salt"),
+        ("users", "pq_key_iv"),
         ("communities", "bio"),
         ("community_members", "enc_room_key"),
     ]
@@ -385,10 +393,14 @@ def auth_register():
         enc_priv_key = str(data.get("enc_priv_key") or "")
         key_salt = str(data.get("key_salt") or "")
         key_iv = str(data.get("key_iv") or "")
+        pq_pub_key = str(data.get("pq_pub_key") or "")
+        pq_enc_priv_key = str(data.get("pq_enc_priv_key") or "")
+        pq_key_salt = str(data.get("pq_key_salt") or "")
+        pq_key_iv = str(data.get("pq_key_iv") or "")
         conn.execute(
-            """INSERT INTO users (username, password_salt, password_hash, pub_key, enc_priv_key, key_salt, key_iv, created_at, last_seen)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-            (u, salt, h, pub_key, enc_priv_key, key_salt, key_iv, now, now),
+            """INSERT INTO users (username, password_salt, password_hash, pub_key, enc_priv_key, key_salt, key_iv, pq_pub_key, pq_enc_priv_key, pq_key_salt, pq_key_iv, created_at, last_seen)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (u, salt, h, pub_key, enc_priv_key, key_salt, key_iv, pq_pub_key, pq_enc_priv_key, pq_key_salt, pq_key_iv, now, now),
         )
         sid, ssec = create_session(conn, u, now)
         ensure_default_chats(conn, u, now)
@@ -398,6 +410,8 @@ def auth_register():
             "session_id": sid, "session_secret": ssec,
             "pub_key": pub_key, "enc_priv_key": enc_priv_key,
             "key_salt": key_salt, "key_iv": key_iv,
+            "pq_pub_key": pq_pub_key, "pq_enc_priv_key": pq_enc_priv_key,
+            "pq_key_salt": pq_key_salt, "pq_key_iv": pq_key_iv,
         })
     finally:
         conn.close()
@@ -422,7 +436,7 @@ def auth_login():
         if any(_login_blocked(conn, k, now_s) for k in keys):
             return json_resp(429, {"error": "Слишком много попыток входа. Подождите 15 минут"})
         row = conn.execute(
-            "SELECT password_salt, password_hash, avatar, bio, pub_key, enc_priv_key, key_salt, key_iv FROM users WHERE username = ?",
+            "SELECT password_salt, password_hash, avatar, bio, pub_key, enc_priv_key, key_salt, key_iv, pq_pub_key, pq_enc_priv_key, pq_key_salt, pq_key_iv FROM users WHERE username = ?",
             (u,),
         ).fetchone()
         if not row or not hmac.compare_digest(hash_pw(pw, row[0])[1], row[1]):
@@ -443,6 +457,8 @@ def auth_login():
             "session_id": sid, "session_secret": ssec,
             "pub_key": row[4], "enc_priv_key": row[5],
             "key_salt": row[6], "key_iv": row[7],
+            "pq_pub_key": row[8], "pq_enc_priv_key": row[9],
+            "pq_key_salt": row[10], "pq_key_iv": row[11],
         })
     finally:
         conn.close()
@@ -461,11 +477,15 @@ def auth_keys():
         enc_priv_key = str(data.get("enc_priv_key") or "")
         key_salt = str(data.get("key_salt") or "")
         key_iv = str(data.get("key_iv") or "")
-        if not pub_key:
+        pq_pub_key = str(data.get("pq_pub_key") or "")
+        pq_enc_priv_key = str(data.get("pq_enc_priv_key") or "")
+        pq_key_salt = str(data.get("pq_key_salt") or "")
+        pq_key_iv = str(data.get("pq_key_iv") or "")
+        if not pub_key and not pq_pub_key:
             return json_resp(400, {"error": "Отсутствует публичный ключ"})
         conn.execute(
-            "UPDATE users SET pub_key = ?, enc_priv_key = ?, key_salt = ?, key_iv = ? WHERE username = ?",
-            (pub_key, enc_priv_key, key_salt, key_iv, auth_user),
+            "UPDATE users SET pub_key = CASE WHEN ? != '' THEN ? ELSE pub_key END, enc_priv_key = CASE WHEN ? != '' THEN ? ELSE enc_priv_key END, key_salt = CASE WHEN ? != '' THEN ? ELSE key_salt END, key_iv = CASE WHEN ? != '' THEN ? ELSE key_iv END, pq_pub_key = CASE WHEN ? != '' THEN ? ELSE pq_pub_key END, pq_enc_priv_key = CASE WHEN ? != '' THEN ? ELSE pq_enc_priv_key END, pq_key_salt = CASE WHEN ? != '' THEN ? ELSE pq_key_salt END, pq_key_iv = CASE WHEN ? != '' THEN ? ELSE pq_key_iv END WHERE username = ?",
+            (pub_key,pub_key,enc_priv_key,enc_priv_key,key_salt,key_salt,key_iv,key_iv,pq_pub_key,pq_pub_key,pq_enc_priv_key,pq_enc_priv_key,pq_key_salt,pq_key_salt,pq_key_iv,pq_key_iv,auth_user),
         )
         conn.commit()
         return json_resp(200, {"ok": True})
@@ -557,11 +577,11 @@ def search():
             return json_resp(200, {"results": []})
         results = []
         like = f"%{q}%"
-        for u, av, bio, pk in conn.execute(
-            "SELECT username, avatar, bio, pub_key FROM users WHERE username != ? AND LOWER(username) LIKE ? LIMIT 15",
+        for u, av, bio, pk, pqpk in conn.execute(
+            "SELECT username, avatar, bio, pub_key, pq_pub_key FROM users WHERE username != ? AND LOWER(username) LIKE ? LIMIT 15",
             (auth_user, like),
         ).fetchall():
-            results.append({"kind": "dm", "handle": u, "title": u, "avatar": av, "bio": bio, "pub_key": pk})
+            results.append({"kind": "dm", "handle": u, "title": u, "avatar": av, "bio": bio, "pub_key": pk, "pq_pub_key": pqpk})
 
         for rid, h, k, t, av, bio in conn.execute(
             "SELECT room_id, handle, kind, title, avatar, bio FROM communities WHERE handle_lower LIKE ? OR LOWER(title) LIKE ? LIMIT 15",
@@ -583,10 +603,10 @@ def profile():
         if not auth_user:
             return json_resp(401, {"error": "Ошибка криптографической подписи или сессии"})
         h = norm_user(request.args.get("handle", ""))
-        row = conn.execute("SELECT username, avatar, bio, last_seen, pub_key FROM users WHERE username = ?", (h,)).fetchone()
+        row = conn.execute("SELECT username, avatar, bio, last_seen, pub_key, pq_pub_key FROM users WHERE username = ?", (h,)).fetchone()
         if not row:
             return json_resp(404, {"error": "Пользователь не найден"})
-        return json_resp(200, {"server_time": now, "profile": {"handle": row[0], "avatar": row[1], "bio": row[2], "last_seen": row[3], "pub_key": row[4]}})
+        return json_resp(200, {"server_time": now, "profile": {"handle": row[0], "avatar": row[1], "bio": row[2], "last_seen": row[3], "pub_key": row[4], "pq_pub_key": row[5]}})
     finally:
         conn.close()
 
@@ -605,7 +625,7 @@ def chats_endpoint():
             ensure_default_chats(conn, me, now)
             conn.commit()
             me_row = conn.execute(
-                "SELECT avatar, bio, pub_key, enc_priv_key, key_salt, key_iv FROM users WHERE username = ?",
+                "SELECT avatar, bio, pub_key, enc_priv_key, key_salt, key_iv, pq_pub_key, pq_enc_priv_key, pq_key_salt, pq_key_iv FROM users WHERE username = ?",
                 (me,),
             ).fetchone()
             chats = []
@@ -616,13 +636,14 @@ def chats_endpoint():
             ).fetchall():
                 peer = ub if ua == me else ua
                 peer_read = rb if ua == me else ra
-                p_row = conn.execute("SELECT avatar, bio, last_seen, pub_key FROM users WHERE username = ?", (peer,)).fetchone()
+                p_row = conn.execute("SELECT avatar, bio, last_seen, pub_key, pq_pub_key FROM users WHERE username = ?", (peer,)).fetchone()
                 chats.append({
                     "room_id": rid, "kind": "dm", "peer": peer, "title": peer,
                     "peer_avatar": p_row[0] if p_row else "",
                     "peer_bio": p_row[1] if p_row else "",
                     "peer_last_seen": p_row[2] if p_row else 0,
                     "peer_pub_key": p_row[3] if p_row else "",
+                    "peer_pq_pub_key": p_row[4] if p_row else "",
                     "peer_read_up_to": peer_read, "server_time": now,
                 })
 
@@ -636,12 +657,12 @@ def chats_endpoint():
                 pending = []
                 if erk:
                     for mu, mpk in conn.execute(
-                        """SELECT u.username, u.pub_key FROM community_members cm
+                        """SELECT u.username, u.pq_pub_key FROM community_members cm
                            JOIN users u ON cm.username = u.username
-                           WHERE cm.room_id = ? AND cm.enc_room_key = '' AND u.pub_key != ''""",
+                           WHERE cm.room_id = ? AND cm.enc_room_key = '' AND u.pq_pub_key != ''""",
                         (rid,),
                     ).fetchall():
-                        pending.append({"username": mu, "pub_key": mpk})
+                        pending.append({"username": mu, "pq_pub_key": mpk})
                 chats.append({
                     "room_id": rid, "kind": k, "peer": h, "title": t, "owner": ow,
                     "subscribed": True, "peer_avatar": av, "peer_bio": bio,
@@ -657,6 +678,10 @@ def chats_endpoint():
                 "my_enc_priv_key": me_row[3] if me_row else "",
                 "my_key_salt": me_row[4] if me_row else "",
                 "my_key_iv": me_row[5] if me_row else "",
+                "my_pq_pub_key": me_row[6] if me_row else "",
+                "my_pq_enc_priv_key": me_row[7] if me_row else "",
+                "my_pq_key_salt": me_row[8] if me_row else "",
+                "my_pq_key_iv": me_row[9] if me_row else "",
                 "server_time": now,
             })
 
@@ -684,14 +709,14 @@ def chats_endpoint():
             peer = norm_user(peer_raw)
             if not peer or peer == me:
                 return json_resp(400, {"error": "Некорректный получатель"})
-            p_row = conn.execute("SELECT avatar, bio, last_seen, pub_key FROM users WHERE username = ?", (peer,)).fetchone()
+            p_row = conn.execute("SELECT avatar, bio, last_seen, pub_key, pq_pub_key FROM users WHERE username = ?", (peer,)).fetchone()
             if not p_row:
                 return json_resp(404, {"error": f"Пользователь {peer} не найден"})
             ua, ub = sorted([me, peer])
             rid = f"dm_{ua}_{ub}"
             conn.execute("INSERT OR IGNORE INTO chats (room_id, user_a, user_b, created_at) VALUES (?, ?, ?, ?)", (rid, ua, ub, now))
             conn.commit()
-            return json_resp(200, {"chat": {"room_id": rid, "kind": "dm", "peer": peer, "title": peer, "peer_avatar": p_row[0], "peer_bio": p_row[1], "peer_last_seen": p_row[2], "peer_pub_key": p_row[3], "server_time": now}})
+            return json_resp(200, {"chat": {"room_id": rid, "kind": "dm", "peer": peer, "title": peer, "peer_avatar": p_row[0], "peer_bio": p_row[1], "peer_last_seen": p_row[2], "peer_pub_key": p_row[3], "peer_pq_pub_key": p_row[4], "server_time": now}})
 
         if request.method == "DELETE":
             auth_user = verify_signed_request(conn, b"")
@@ -951,13 +976,15 @@ def messages_endpoint():
 
             peer_read = 0
             peer_pub_key = ""
+            peer_pq_pub_key = ""
             c_row = conn.execute("SELECT user_a, user_b, read_by_a, read_by_b FROM chats WHERE room_id = ?", (rid,)).fetchone()
             if c_row:
                 peer_read = c_row[3] if c_row[0] == reader else c_row[2]
                 peer_name = c_row[1] if c_row[0] == reader else c_row[0]
-                pk_row = conn.execute("SELECT pub_key FROM users WHERE username = ?", (peer_name,)).fetchone()
+                pk_row = conn.execute("SELECT pub_key, pq_pub_key FROM users WHERE username = ?", (peer_name,)).fetchone()
                 if pk_row:
                     peer_pub_key = pk_row[0]
+                    peer_pq_pub_key = pk_row[1]
 
             members_cnt = conn.execute("SELECT COUNT(*) FROM community_members WHERE room_id = ?", (rid,)).fetchone()[0]
             my_erk_row = conn.execute(
@@ -968,16 +995,16 @@ def messages_endpoint():
             pending = []
             if my_erk:
                 for mu, mpk in conn.execute(
-                    """SELECT u.username, u.pub_key FROM community_members cm
+                    """SELECT u.username, u.pq_pub_key FROM community_members cm
                        JOIN users u ON cm.username = u.username
-                       WHERE cm.room_id = ? AND cm.enc_room_key = '' AND u.pub_key != ''""",
+                       WHERE cm.room_id = ? AND cm.enc_room_key = '' AND u.pq_pub_key != ''""",
                     (rid,),
                 ).fetchall():
-                    pending.append({"username": mu, "pub_key": mpk})
+                    pending.append({"username": mu, "pq_pub_key": mpk})
 
             return json_resp(200, {
                 "messages": msgs, "updated": upds, "all_ids": all_ids,
-                "peer_read_up_to": peer_read, "peer_pub_key": peer_pub_key,
+                "peer_read_up_to": peer_read, "peer_pub_key": peer_pub_key, "peer_pq_pub_key": peer_pq_pub_key,
                 "enc_room_key": my_erk, "pending_key_members": pending,
                 "members_count": members_cnt, "server_time": now,
             })
@@ -997,7 +1024,7 @@ def messages_endpoint():
             if comm_row and comm_row[0] == "channel" and comm_row[1] != auth_user:
                 return json_resp(403, {"error": "Только владелец может публиковать в канале"})
             raw_payload = data.get("payload")
-            if isinstance(raw_payload, dict) and raw_payload.get("v") in (2, 3):
+            if isinstance(raw_payload, dict) and raw_payload.get("v") in (2, 3, 4):
                 raw_payload["sender"] = auth_user
             payload = json.dumps(raw_payload, ensure_ascii=False, separators=(",", ":"))
             cur = conn.execute("INSERT INTO messages (room_id, payload, created_at) VALUES (?, ?, ?)", (rid, payload, now))
@@ -1047,7 +1074,7 @@ def messages_edit():
         if isinstance(old_p, dict) and old_p.get("sender") and old_p.get("sender") != auth_user:
             return json_resp(403, {"error": "Нельзя редактировать чужое сообщение"})
         raw_payload = data.get("payload")
-        if isinstance(raw_payload, dict) and raw_payload.get("v") in (2, 3):
+        if isinstance(raw_payload, dict) and raw_payload.get("v") in (2, 3, 4):
             raw_payload["sender"] = auth_user
         payload = json.dumps(raw_payload, ensure_ascii=False, separators=(",", ":"))
         conn.execute("UPDATE messages SET payload = ?, updated_at = ? WHERE id = ? AND room_id = ?", (payload, now, mid, rid))

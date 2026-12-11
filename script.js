@@ -1,4 +1,5 @@
-document.addEventListener("DOMContentLoaded", function () {
+document.addEventListener("DOMContentLoaded", async function () {
+  try { await window.tlcgramMlKemReady; } catch (e) { console.error("ML-KEM module unavailable", e); }
   var isHttpOrigin = /^https?:$/i.test(window.location.protocol);
   var DEFAULT_SERVER = "https://zekapro509.pythonanywhere.com";
 
@@ -16,6 +17,7 @@ document.addEventListener("DOMContentLoaded", function () {
     el.textContent = msg;
   }
   window.addEventListener("error", function (e) { dbgShow("JS: " + e.message + " (стр. " + e.lineno + ")"); });
+  if (!window.tlcgramMlKem) dbgShow("Не загрузился ML-KEM-768. Новые сообщения не будут отправляться, пока постквантовый модуль недоступен. Проверьте подключение к интернету и обновите страницу.");
   var MAX_PHOTO_PIXELS = 12000000;
   var MAX_FILE_BYTES = 10 * 1024 * 1024;
   var SPECIAL_BADGES = {
@@ -142,7 +144,7 @@ document.addEventListener("DOMContentLoaded", function () {
   }
 
   // =========================================================================
-  // E2E ШИФРОВАНИЕ: X25519 (RFC 7748) + HKDF-SHA256 + ChaCha20-Poly1305 (RFC 8439)
+  // E2E: ML-KEM-768 (FIPS 203) for new key establishment; X25519 retained for legacy history; HKDF-SHA256 + ChaCha20-Poly1305 (RFC 8439).
   // =========================================================================
   var textEnc = new TextEncoder();
   var textDec = new TextDecoder();
@@ -494,9 +496,38 @@ document.addEventListener("DOMContentLoaded", function () {
     return chacha20Xor(key, 1, nonce, ct);
   }
 
+  // RFC 8439 AEAD authenticates AAD and ciphertext as zero-padded 16-byte
+  // blocks before the length block. Reuse the legacy-compatible RFC routine.
+  function poly1305TagV4(otk, aad, ciphertext) {
+    return poly1305Tag(otk, aad, ciphertext);
+  }
+  function aeadEncryptPQ(key, nonce, plaintext, aad) {
+    var otk = chacha20Block(key, 0, nonce).subarray(0, 32);
+    var ct = chacha20Xor(key, 1, nonce, plaintext);
+    var tag = poly1305TagV4(otk, aad, ct);
+    var out = new Uint8Array(ct.length + 16);
+    out.set(ct); out.set(tag, ct.length);
+    return out;
+  }
+  function aeadDecryptPQ(key, nonce, sealed, aad) {
+    if (sealed.length < 16) throw new Error("Ciphertext too short");
+    var ct = sealed.subarray(0, sealed.length - 16);
+    var tag = sealed.subarray(sealed.length - 16);
+    var otk = chacha20Block(key, 0, nonce).subarray(0, 32);
+    var expected = poly1305TagV4(otk, aad, ct);
+    var diff = 0;
+    for (var i = 0; i < 16; i++) diff |= tag[i] ^ expected[i];
+    if (diff) throw new Error("AEAD tag mismatch");
+    return chacha20Xor(key, 1, nonce, ct);
+  }
+
   // Управление ключами пользователя и комнат
   var myPrivKey = null;
   var myPubKey = null;
+  var myPqPrivKey = null;
+  var myPqPubKey = null;
+  var peerPqPubKeys = {};
+  var mlKem = window.tlcgramMlKem || null;
   var peerPubKeys = {};
   var roomKeysCache = {};
 
@@ -516,6 +547,53 @@ document.addEventListener("DOMContentLoaded", function () {
     } catch (e) {
       return null;
     }
+  }
+
+  function saveLocalPqPrivKey(username, privBytes) {
+    var u = normAt(username);
+    if (u && privBytes) localStorage.setItem("tlcgram_pq_privkey_" + u, toB64(privBytes));
+  }
+  function loadLocalPqPrivKey(username) {
+    try { var b = localStorage.getItem("tlcgram_pq_privkey_" + normAt(username)) || ""; return b ? fromB64(b) : null; }
+    catch (e) { return null; }
+  }
+  function cachePeerPqPubKey(handle, keyB64) {
+    var h = normAt(handle);
+    if (h && keyB64) { peerPqPubKeys[h] = keyB64; try { localStorage.setItem("tlcgram_pq_pub_" + h, keyB64); } catch (e) {} }
+  }
+  function getPeerPqPubKeyBytes(handle) {
+    var h = normAt(handle);
+    if (h === currentUser && myPqPubKey) return myPqPubKey;
+    var b = peerPqPubKeys[h] || localStorage.getItem("tlcgram_pq_pub_" + h) || "";
+    try { var a = b ? fromB64(b) : null; return a && a.length === 1184 ? a : null; } catch (e) { return null; }
+  }
+  function buildEncryptedPqKeyBundle(password) {
+    if (!mlKem) throw new Error("Не загрузилась библиотека ML-KEM-768. Обновите страницу при подключённом интернете.");
+    var kp = mlKem.keygen();
+    var salt = randBytes(16), iv = randBytes(12);
+    var kek = pbkdf2Sha256(password, salt, 310000, 32);
+    var sealed = aeadEncryptPQ(kek, iv, kp.secretKey, textEnc.encode("tlcgram-mlkem768-private-v1"));
+    return { priv: kp.secretKey, pub: kp.publicKey, pq_pub_key: toB64(kp.publicKey), pq_enc_priv_key: toB64(sealed), pq_key_salt: toB64(salt), pq_key_iv: toB64(iv) };
+  }
+  function unlockOrProvisionPqKeys(username, password, serverData) {
+    if (!mlKem) return Promise.reject(new Error("ML-KEM-768 недоступен; отправка новых сообщений заблокирована."));
+    var u = normAt(username);
+    if (serverData && serverData.pq_pub_key && serverData.pq_enc_priv_key && serverData.pq_key_salt && serverData.pq_key_iv && password) {
+      var kek = pbkdf2Sha256(password, fromB64(serverData.pq_key_salt), 310000, 32);
+      myPqPrivKey = aeadDecryptPQ(kek, fromB64(serverData.pq_key_iv), fromB64(serverData.pq_enc_priv_key), textEnc.encode("tlcgram-mlkem768-private-v1"));
+      myPqPubKey = mlKem.getPublicKey(myPqPrivKey);
+      saveLocalPqPrivKey(u, myPqPrivKey);
+      return Promise.resolve();
+    }
+    var local = loadLocalPqPrivKey(u);
+    if (local) { myPqPrivKey = local; myPqPubKey = mlKem.getPublicKey(local); }
+    if (myPqPrivKey && serverData && serverData.pq_pub_key) return Promise.resolve();
+    if (!password) return Promise.reject(new Error("Для создания постквантового ключа требуется пароль."));
+    var bundle = buildEncryptedPqKeyBundle(password);
+    myPqPrivKey = bundle.priv; myPqPubKey = bundle.pub; saveLocalPqPrivKey(u, bundle.priv);
+    return api("/api/auth/keys", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pq_pub_key: bundle.pq_pub_key, pq_enc_priv_key: bundle.pq_enc_priv_key, pq_key_salt: bundle.pq_key_salt, pq_key_iv: bundle.pq_key_iv }) }).then(function (r) {
+      if (!r.ok) throw new Error(r.data.error || "Не удалось сохранить ML-KEM ключ");
+    });
   }
 
   function buildEncryptedKeyBundle(password) {
@@ -600,16 +678,35 @@ document.addEventListener("DOMContentLoaded", function () {
     return JSON.stringify({ v: 2, epk: toB64(eph.pub), iv: toB64(iv), data: toB64(sealed) });
   }
 
+  function wrapRoomKeyForPqRecipient(roomKeyBytes, recipientPubBytes) {
+    if (!mlKem || !myPqPrivKey || !recipientPubBytes || recipientPubBytes.length !== 1184) throw new Error("Нет ML-KEM ключа участника");
+    var enc = mlKem.encapsulate(recipientPubBytes);
+    var iv = randBytes(12);
+    var wrapKey = hkdfSha256(enc.sharedSecret, iv, textEnc.encode("tlcgram-roomkey-wrap-mlkem768-v1"), 32);
+    var sealed = aeadEncryptPQ(wrapKey, iv, roomKeyBytes, enc.cipherText);
+    return JSON.stringify({ v: 3, kem: toB64(enc.cipherText), iv: toB64(iv), data: toB64(sealed) });
+  }
+
   function unwrapRoomKey(wrappedStr) {
-    if (!wrappedStr || !myPrivKey) return null;
+    if (!wrappedStr) return null;
     try {
       var obj = typeof wrappedStr === "string" ? JSON.parse(wrappedStr) : wrappedStr;
-      var epk = fromB64(obj.epk);
       var iv = fromB64(obj.iv);
       var sealed = fromB64(obj.data);
-      var shared = x25519(myPrivKey, epk);
-      var wrapKey = hkdfSha256(shared, iv, textEnc.encode("tlcgram-roomkey-wrap-v2"), 32);
-      var rk = aeadDecrypt(wrapKey, iv, sealed, epk);
+      var rk;
+      if (obj.v === 3) {
+        if (!mlKem || !myPqPrivKey) return null;
+        var kemCt = fromB64(obj.kem);
+        var pqShared = mlKem.decapsulate(kemCt, myPqPrivKey);
+        var pqWrapKey = hkdfSha256(pqShared, iv, textEnc.encode("tlcgram-roomkey-wrap-mlkem768-v1"), 32);
+        rk = aeadDecryptPQ(pqWrapKey, iv, sealed, kemCt);
+      } else {
+        if (!myPrivKey) return null;
+        var epk = fromB64(obj.epk);
+        var shared = x25519(myPrivKey, epk);
+        var wrapKey = hkdfSha256(shared, iv, textEnc.encode("tlcgram-roomkey-wrap-v2"), 32);
+        rk = aeadDecrypt(wrapKey, iv, sealed, epk);
+      }
       return rk.length === 32 ? rk : null;
     } catch (e) {
       return null;
@@ -648,11 +745,11 @@ document.addEventListener("DOMContentLoaded", function () {
     var keysPayload = {};
     var count = 0;
     pendingMembers.forEach(function (m) {
-      if (m && m.username && m.pub_key) {
+      if (m && m.username && m.pq_pub_key) {
         try {
-          var pubBytes = fromB64(m.pub_key);
-          if (pubBytes.length === 32) {
-            keysPayload[m.username] = wrapRoomKeyForRecipient(rk, pubBytes);
+          var pubBytes = fromB64(m.pq_pub_key);
+          if (pubBytes.length === 1184) {
+            keysPayload[m.username] = wrapRoomKeyForPqRecipient(rk, pubBytes);
             count++;
           }
         } catch (e) {}
@@ -675,7 +772,7 @@ document.addEventListener("DOMContentLoaded", function () {
   }
 
   function encryptMsg(obj, roomId) {
-    if (!myPrivKey) throw new Error("Ключ шифрования не инициализирован");
+    if (!mlKem || !myPqPrivKey || !myPqPubKey) throw new Error("Постквантовый ключ ML-KEM-768 не разблокирован");
     var targetChat = (activeChat && activeChat.room_id === roomId) ? activeChat : chats.find(function (c) { return c.room_id === roomId; });
     var isCommunity = String(roomId || "").indexOf("comm_") === 0 || (targetChat && targetChat.kind !== "dm");
     var iv = randBytes(12);
@@ -685,8 +782,8 @@ document.addEventListener("DOMContentLoaded", function () {
       var rk = getRoomKey(roomId);
       if (!rk) throw new Error("Отсутствует ключ комнаты");
       var aadComm = textEnc.encode("v2|comm|" + roomId + "|" + currentUser);
-      var sealedComm = aeadEncrypt(rk, iv, plain, aadComm);
-      return { v: 2, t: "comm", sender: currentUser, iv: toB64(iv), data: toB64(sealedComm) };
+      var sealedComm = aeadEncryptPQ(rk, iv, plain, aadComm);
+      return { v: 4, t: "comm", sender: currentUser, iv: toB64(iv), data: toB64(sealedComm) };
     }
 
     var peerHandle = targetChat ? targetChat.peer : "";
@@ -697,40 +794,19 @@ document.addEventListener("DOMContentLoaded", function () {
         peerHandle = (u1 === currentUser) ? u2 : u1;
       }
     }
-    var peerPub = getPeerPubKeyBytes(peerHandle);
-    if (!peerPub) throw new Error("Публичный ключ собеседника не найден");
-
-    // v3: две отдельные копии сообщения, каждая с одноразовым ключом.
-    // Одноразовый приватный ключ сразу забывается, поэтому долгосрочный ключ
-    // одного участника не позволяет расшифровать всю переписку.
-    var myPub = x25519PublicKey(myPrivKey);
-    var aadDm3 = textEnc.encode("v3|dm|" + roomId + "|" + currentUser);
-
-    // копия для собеседника
-    var ephR = randBytes(32); ephR[0] &= 248; ephR[31] &= 127; ephR[31] |= 64;
+    // ML-KEM-768 (FIPS 203): отдельный KEM encapsulation для получателя и для своей истории.
+    var pqPeerPub = getPeerPqPubKeyBytes(peerHandle);
+    if (!pqPeerPub) throw new Error("Постквантовый публичный ключ собеседника не найден. Попросите его войти в аккаунт после обновления.");
+    var aad = textEnc.encode("v4|dm|" + roomId + "|" + currentUser);
     var saltR = randBytes(16), ivR = randBytes(12);
-    var keyR = hkdfSha256(x25519(ephR, peerPub), saltR, textEnc.encode("tlcgram-dm-msg-v3|" + roomId), 32);
-    var dataR = aeadEncrypt(keyR, ivR, plain, aadDm3);
-
-    // копия для себя (нужна, чтобы видеть свою историю)
-    var ephS = randBytes(32); ephS[0] &= 248; ephS[31] &= 127; ephS[31] |= 64;
+    var encR = mlKem.encapsulate(pqPeerPub);
+    var keyR = hkdfSha256(encR.sharedSecret, saltR, textEnc.encode("tlcgram-dm-msg-v4|" + roomId), 32);
+    var dataR = aeadEncryptPQ(keyR, ivR, plain, aad);
     var saltS = randBytes(16), ivS = randBytes(12);
-    var keyS = hkdfSha256(x25519(ephS, myPub), saltS, textEnc.encode("tlcgram-dm-msg-v3|" + roomId), 32);
-    var dataS = aeadEncrypt(keyS, ivS, plain, aadDm3);
-
-    return {
-      v: 3,
-      t: "dm",
-      sender: currentUser,
-      epk: toB64(x25519PublicKey(ephR)),
-      salt: toB64(saltR),
-      iv: toB64(ivR),
-      data: toB64(dataR),
-      sepk: toB64(x25519PublicKey(ephS)),
-      ssalt: toB64(saltS),
-      siv: toB64(ivS),
-      sdata: toB64(dataS)
-    };
+    var encS = mlKem.encapsulate(myPqPubKey);
+    var keyS = hkdfSha256(encS.sharedSecret, saltS, textEnc.encode("tlcgram-dm-msg-v4|" + roomId), 32);
+    var dataS = aeadEncryptPQ(keyS, ivS, plain, aad);
+    return { v: 4, t: "dm", sender: currentUser, kem: toB64(encR.cipherText), salt: toB64(saltR), iv: toB64(ivR), data: toB64(dataR), skem: toB64(encS.cipherText), ssalt: toB64(saltS), siv: toB64(ivS), sdata: toB64(dataS) };
   }
 
   function decryptMsg(p, roomId) {
@@ -740,6 +816,22 @@ document.addEventListener("DOMContentLoaded", function () {
       var liv = fromB64(p.iv), lcipher = fromB64(p.data);
       var lplain = lcipher.map(function (b, k) { return b ^ lkey[k % 32] ^ liv[k % 16]; });
       return JSON.parse(textDec.decode(lplain));
+    }
+    if (p.v === 4) {
+      if (p.t === "comm") {
+        var crk = getRoomKey(roomId);
+        if (!crk) return { sender: p.sender || "", text: "Ожидание ключа шифрования...", time: "", _pendingKey: true };
+        var cplain = aeadDecryptPQ(crk, fromB64(p.iv), fromB64(p.data), textEnc.encode("v2|comm|" + roomId + "|" + String(p.sender || "")));
+        var cobj = JSON.parse(textDec.decode(cplain)); cobj.sender = p.sender || cobj.sender; return cobj;
+      }
+      if (!mlKem || !myPqPrivKey) throw new Error("Постквантовый ключ не разблокирован");
+      var mine = p.sender === currentUser;
+      var kemCipher = fromB64(mine ? p.skem : p.kem);
+      var kemShared = mlKem.decapsulate(kemCipher, myPqPrivKey);
+      var kemSalt = fromB64(mine ? p.ssalt : p.salt);
+      var kemKey = hkdfSha256(kemShared, kemSalt, textEnc.encode("tlcgram-dm-msg-v4|" + roomId), 32);
+      var kemPlain = aeadDecryptPQ(kemKey, fromB64(mine ? p.siv : p.iv), fromB64(mine ? p.sdata : p.data), textEnc.encode("v4|dm|" + roomId + "|" + String(p.sender || "")));
+      var kemObj = JSON.parse(textDec.decode(kemPlain)); kemObj.sender = p.sender || kemObj.sender; return kemObj;
     }
     if ((p.v !== 2 && p.v !== 3) || !myPrivKey) throw new Error("Unsupported version or locked key");
 
@@ -1078,7 +1170,7 @@ document.addEventListener("DOMContentLoaded", function () {
       chats.forEach(function (c) { existingPeers[c.peer.toLowerCase()] = true; });
 
       var items = ((res.ok && res.data.results) || []).filter(function (item) {
-        if (item.kind === "dm" && item.pub_key) cachePeerPubKey(item.handle, item.pub_key);
+        if (item.kind === "dm") { if (item.pub_key) cachePeerPubKey(item.handle, item.pub_key); if (item.pq_pub_key) cachePeerPqPubKey(item.handle, item.pq_pub_key); }
         return !existingPeers[item.handle.toLowerCase()];
       });
 
@@ -1116,6 +1208,7 @@ document.addEventListener("DOMContentLoaded", function () {
           }).then(function (r) {
             if (r.ok && r.data.chat) {
               if (r.data.chat.peer_pub_key) cachePeerPubKey(r.data.chat.peer, r.data.chat.peer_pub_key);
+              if (r.data.chat.peer_pq_pub_key) cachePeerPqPubKey(r.data.chat.peer, r.data.chat.peer_pq_pub_key);
               if (r.data.chat.kind === "dm") syncChats();
               replaceModalWithRoom($("modal-search"), r.data.chat);
             }
@@ -1216,6 +1309,7 @@ document.addEventListener("DOMContentLoaded", function () {
         if (res.ok && res.data.profile) {
           var p = res.data.profile;
           if (p.pub_key) cachePeerPubKey(p.handle, p.pub_key);
+          if (p.pq_pub_key) cachePeerPqPubKey(p.handle, p.pq_pub_key);
           activeChat.peer_bio = p.bio || "";
           activeChat.peer_avatar = p.avatar || "";
           if (!isFavorites(activeChat)) renderAvatar($("info-avatar-preview"), p.handle, p.avatar);
@@ -1300,9 +1394,9 @@ document.addEventListener("DOMContentLoaded", function () {
     if (!chat) return;
     var endpoint = subscribe ? "/api/communities/join" : "/api/communities/leave";
     var bodyObj = { room_id: chat.room_id, username: currentUser };
-    if (subscribe && myPubKey) {
+    if (subscribe && myPqPubKey) {
       var existingRk = getRoomKey(chat.room_id);
-      if (existingRk) bodyObj.enc_room_key = wrapRoomKeyForRecipient(existingRk, myPubKey);
+      if (existingRk) bodyObj.enc_room_key = wrapRoomKeyForPqRecipient(existingRk, myPqPubKey);
     }
     api(endpoint, {
       method: "POST",
@@ -1477,9 +1571,9 @@ document.addEventListener("DOMContentLoaded", function () {
   $("btn-submit-community").onclick = function () {
     var title = $("community-title-input").value.trim(), slug = cleanSlug($("community-slug-input").value), bio = $("community-bio-input").value.trim();
     if (!title || !slug) { $("community-msg").textContent = "Заполните название и адрес"; return; }
-    if (!myPubKey) { $("community-msg").textContent = "Ключ шифрования не готов, перезайдите в аккаунт"; return; }
+    if (!myPqPubKey) { $("community-msg").textContent = "Постквантовый ключ не готов, перезайдите в аккаунт"; return; }
     var rk = randBytes(32);
-    var wrappedForOwner = wrapRoomKeyForRecipient(rk, myPubKey);
+    var wrappedForOwner = wrapRoomKeyForPqRecipient(rk, myPqPubKey);
     api("/api/communities", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -1516,6 +1610,11 @@ document.addEventListener("DOMContentLoaded", function () {
     if (endpoint === "/api/auth/register") {
       if (p.length < 8) { msgEl.textContent = "Пароль должен быть не короче 8 символов"; return; }
       regBundle = buildEncryptedKeyBundle(p);
+      var pqBundle = buildEncryptedPqKeyBundle(p);
+      bodyPayload.pq_pub_key = pqBundle.pq_pub_key;
+      bodyPayload.pq_enc_priv_key = pqBundle.pq_enc_priv_key;
+      bodyPayload.pq_key_salt = pqBundle.pq_key_salt;
+      bodyPayload.pq_key_iv = pqBundle.pq_key_iv;
       bodyPayload.pub_key = regBundle.pub_key;
       bodyPayload.enc_priv_key = regBundle.enc_priv_key;
       bodyPayload.key_salt = regBundle.key_salt;
@@ -1531,9 +1630,10 @@ document.addEventListener("DOMContentLoaded", function () {
           myPrivKey = regBundle.priv;
           myPubKey = regBundle.pub;
           saveLocalPrivKey(currentUser, regBundle.priv);
+          myPqPrivKey = pqBundle.priv; myPqPubKey = pqBundle.pub; saveLocalPqPrivKey(currentUser, pqBundle.priv);
           promise = Promise.resolve();
         } else {
-          promise = unlockOrProvisionUserKeys(res.data.username, p, res.data);
+          promise = unlockOrProvisionUserKeys(res.data.username, p, res.data).then(function () { return unlockOrProvisionPqKeys(res.data.username, p, res.data); });
         }
         return promise.then(function () {
           pInp.value = "";
@@ -1569,6 +1669,7 @@ document.addEventListener("DOMContentLoaded", function () {
         return;
       }
     }
+    if (!myPqPrivKey) { var pqLocal = loadLocalPqPrivKey(currentUser); if (pqLocal && mlKem) { myPqPrivKey = pqLocal; myPqPubKey = mlKem.getPublicKey(pqLocal); } }
     renderHandle($("current-user-chip"), currentUser);
     $("auth-screen").classList.add("hidden");
     $("main-app").classList.remove("hidden", "in-room");
@@ -1583,7 +1684,7 @@ document.addEventListener("DOMContentLoaded", function () {
   function showAuthScreen() {
     clearInterval(loopTimer);
     if (closeRoomTimer) { clearTimeout(closeRoomTimer); closeRoomTimer = null; }
-    currentUser = ""; myPrivKey = null; myPubKey = null; roomKeysCache = {}; activeChat = null; chats = []; closeAllModals();
+    currentUser = ""; myPrivKey = null; myPubKey = null; myPqPrivKey = null; myPqPubKey = null; peerPqPubKeys = {}; roomKeysCache = {}; activeChat = null; chats = []; closeAllModals();
     $("chat-room").classList.remove("closing");
     $("main-app").classList.add("hidden"); $("auth-screen").classList.remove("hidden");
     $("btn-back-to-app").classList.add("hidden");
@@ -1767,8 +1868,9 @@ document.addEventListener("DOMContentLoaded", function () {
       if (typeof res.data.my_bio === "string") myBio = res.data.my_bio;
       chats = res.data.chats || [];
       chats.forEach(function (c) {
-        if (c.kind === "dm" && c.peer_pub_key) {
-          cachePeerPubKey(c.peer, c.peer_pub_key);
+        if (c.kind === "dm") {
+          if (c.peer_pub_key) cachePeerPubKey(c.peer, c.peer_pub_key);
+          if (c.peer_pq_pub_key) cachePeerPqPubKey(c.peer, c.peer_pq_pub_key);
         } else if (c.kind !== "dm") {
           if (c.enc_room_key) getRoomKey(c.room_id);
           if (Array.isArray(c.pending_key_members) && c.pending_key_members.length) {
@@ -1858,7 +1960,7 @@ document.addEventListener("DOMContentLoaded", function () {
     if (closeRoomTimer) { clearTimeout(closeRoomTimer); closeRoomTimer = null; }
     $("chat-room").classList.remove("closing");
     activeChat = chat; lastId = 0; lastUpdatedSync = 0; peerReadUpTo = Number(chat.peer_read_up_to || 0);
-    if (chat.kind === "dm" && chat.peer_pub_key) cachePeerPubKey(chat.peer, chat.peer_pub_key);
+    if (chat.kind === "dm") { if (chat.peer_pub_key) cachePeerPubKey(chat.peer, chat.peer_pub_key); if (chat.peer_pq_pub_key) cachePeerPqPubKey(chat.peer, chat.peer_pq_pub_key); }
     if (chat.kind !== "dm" && chat.enc_room_key) getRoomKey(chat.room_id);
     roomMessagesMap = {}; clearContext(); clearAttach(); $("messages-list").innerHTML = "";
     $("main-app").classList.add("in-room"); $("chat-placeholder").classList.add("hidden"); $("chat-room").classList.remove("hidden");
@@ -1877,6 +1979,7 @@ document.addEventListener("DOMContentLoaded", function () {
       .then(function (r) {
         if (!r.ok) { $("new-chat-msg").textContent = r.data.error || "Не найдено"; return; }
         if (r.data.chat.peer_pub_key) cachePeerPubKey(r.data.chat.peer, r.data.chat.peer_pub_key);
+              if (r.data.chat.peer_pq_pub_key) cachePeerPqPubKey(r.data.chat.peer, r.data.chat.peer_pq_pub_key);
         if (r.data.chat.kind === "dm") syncChats();
         replaceModalWithRoom($("modal-new-chat"), r.data.chat);
       });
@@ -1892,10 +1995,8 @@ document.addEventListener("DOMContentLoaded", function () {
       .then(function (res) {
         if (!res.ok || !activeChat || activeChat.room_id !== roomId) return;
         var d = res.data;
-        if (d.peer_pub_key && activeChat.kind === "dm") {
-          activeChat.peer_pub_key = d.peer_pub_key;
-          cachePeerPubKey(activeChat.peer, d.peer_pub_key);
-        }
+        if (d.peer_pub_key && activeChat.kind === "dm") { activeChat.peer_pub_key = d.peer_pub_key; cachePeerPubKey(activeChat.peer, d.peer_pub_key); }
+        if (d.peer_pq_pub_key && activeChat.kind === "dm") { activeChat.peer_pq_pub_key = d.peer_pq_pub_key; cachePeerPqPubKey(activeChat.peer, d.peer_pq_pub_key); }
         var hadRoomKey = !!getRoomKey(roomId);
         if (d.enc_room_key && activeChat.kind !== "dm") {
           activeChat.enc_room_key = d.enc_room_key;
