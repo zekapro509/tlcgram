@@ -38,6 +38,8 @@ document.addEventListener("DOMContentLoaded", function () {
     image: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"></rect><circle cx="8.5" cy="8.5" r="1.5"></circle><polyline points="21 15 16 10 5 21"></polyline></svg>',
     file: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg>',
     clip: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"></path></svg>',
+    userX: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="4"></circle><path d="M3 21v-1a6 6 0 0 1 6-6h0a6 6 0 0 1 6 6v1"></path><line x1="16" y1="8" x2="22" y2="14"></line><line x1="22" y1="8" x2="16" y2="14"></line></svg>',
+    pin: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"></path><path d="M9 3h6l-1 6 3 3H7l3-3z"></path></svg>',
     send: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"></line><polyline points="5 12 12 5 19 12"></polyline></svg>',
     reply: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 17 4 12 9 7"></polyline><path d="M20 18v-2a4 4 0 0 0-4-4H4"></path></svg>',
     copy: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>',
@@ -1127,7 +1129,16 @@ document.addEventListener("DOMContentLoaded", function () {
   // 2. ПРОФИЛЬ ПО КЛИКУ НА ЮЗЕРНЕЙМ / ШАПКУ
   // ==========================================
   var memberMenuEl = null;
-  function closeMemberMenu() { if (memberMenuEl) { memberMenuEl.remove(); memberMenuEl = null; } }
+  var memberMenuRow = null;
+  function closeMemberMenu() {
+    if (memberMenuRow) { memberMenuRow.classList.remove("menu-open"); memberMenuRow = null; }
+    if (!memberMenuEl) return;
+    var el = memberMenuEl;
+    memberMenuEl = null;
+    if (chatsRenderPending) setTimeout(function () { if (!memberMenuEl) renderChats(); }, 180);
+    el.classList.add("closing");
+    setTimeout(function () { el.remove(); }, 160);
+  }
   document.addEventListener("click", closeMemberMenu);
 
   function writeToMember(username) {
@@ -1151,23 +1162,24 @@ document.addEventListener("DOMContentLoaded", function () {
     closeMemberMenu();
     var m = document.createElement("div");
     m.className = "member-menu";
-    m.style.left = Math.max(8, Math.min(x, window.innerWidth - 180)) + "px";
-    m.style.top = Math.max(8, Math.min(y, window.innerHeight - 130)) + "px";
     var bWrite = document.createElement("button");
     bWrite.type = "button";
-    bWrite.textContent = "Написать";
+    bWrite.innerHTML = '<span class="mi">' + ICONS.pencil + '</span><span>Написать</span>';
     bWrite.onclick = function (e) { e.stopPropagation(); closeMemberMenu(); writeToMember(username); };
     m.appendChild(bWrite);
     if (canKick) {
       var bKick = document.createElement("button");
       bKick.type = "button";
       bKick.className = "danger";
-      bKick.textContent = "Выгнать";
+      bKick.innerHTML = '<span class="mi">' + ICONS.userX + '</span><span>Выгнать</span>';
       bKick.onclick = function (e) { e.stopPropagation(); closeMemberMenu(); kickMember(username); };
       m.appendChild(bKick);
     }
     m.addEventListener("click", function (e) { e.stopPropagation(); });
     document.body.appendChild(m);
+    var mw = m.offsetWidth, mh = m.offsetHeight;
+    m.style.left = Math.max(8, x - mw) + "px";
+    m.style.top = Math.max(8, y - mh) + "px";
     memberMenuEl = m;
   }
 
@@ -1182,10 +1194,7 @@ document.addEventListener("DOMContentLoaded", function () {
     $("info-handle-text").textContent = (isFavorites(activeChat) || kind === "dm") ? "" : activeChat.peer;
     document.querySelector("#modal-room-info .settings-profile-card").classList.toggle("fav-card", isFavorites(activeChat));
     var fpEl = $("info-fingerprint");
-    if (fpEl) {
-      var fpPeer = (kind === "dm" && !isFavorites(activeChat)) ? getPeerPubKeyBytes(activeChat.peer) : null;
-      fpEl.textContent = (fpPeer && myPrivKey) ? "Отпечаток ключа: " + fingerprintText(x25519PublicKey(myPrivKey), fpPeer) : "";
-    }
+    if (fpEl) fpEl.textContent = "";
 
     $("info-bio-label").textContent = kind === "dm" ? "О себе" : "Описание";
     $("info-bio-text").textContent = isFavorites(activeChat) ? "" : (activeChat.peer_bio || "Описание не указано");
@@ -1245,15 +1254,16 @@ document.addEventListener("DOMContentLoaded", function () {
           r.appendChild(roleSpan);
           if (m.username !== currentUser) {
             var canKick = (activeChat && activeChat.owner === currentUser) && m.username !== d.owner;
-            var openM = function (x, y) { openMemberMenu(x, y, m.username, canKick); };
-            r.oncontextmenu = function (e) { e.preventDefault(); openM(e.clientX, e.clientY); };
-            var pressTimer = null;
-            r.addEventListener("touchstart", function (e) {
-              var t = e.touches[0];
-              pressTimer = setTimeout(function () { openM(t.clientX, t.clientY); }, 450);
-            }, { passive: true });
-            r.addEventListener("touchmove", function () { clearTimeout(pressTimer); }, { passive: true });
-            r.addEventListener("touchend", function () { clearTimeout(pressTimer); });
+            var more = document.createElement("button");
+            more.type = "button";
+            more.className = "row-more";
+            more.innerHTML = MORE_ICON;
+            more.onclick = function (e) {
+              e.stopPropagation();
+              var rr = more.getBoundingClientRect();
+              openMemberMenu(rr.right, rr.bottom, m.username, canKick);
+            };
+            r.appendChild(more);
           }
           ml.appendChild(r);
         });
@@ -1320,25 +1330,63 @@ document.addEventListener("DOMContentLoaded", function () {
     toggleCommunitySubscription(activeChat, !activeChat.subscribed);
   };
 
+  function getPins() {
+    try { return JSON.parse(localStorage.getItem("tlcgram_pins_" + currentUser) || "[]"); } catch (e) { return []; }
+  }
+  function isPinned(chat) { return getPins().indexOf(chat.room_id) !== -1; }
+  function togglePin(chat) {
+    var pins = getPins(), i = pins.indexOf(chat.room_id);
+    if (i === -1) pins.unshift(chat.room_id); else pins.splice(i, 1);
+    localStorage.setItem("tlcgram_pins_" + currentUser, JSON.stringify(pins));
+    renderChats();
+  }
+  function orderedChats() {
+    var pins = getPins();
+    var pinned = pins.map(function (id) { return chats.find(function (c) { return c.room_id === id; }); }).filter(Boolean);
+    var rest = chats.filter(function (c) { return pins.indexOf(c.room_id) === -1; });
+    return pinned.concat(rest);
+  }
+
+  function openChatMenu(x, y, chat, row) {
+    closeMemberMenu();
+    memberMenuRow = row || null;
+    var m = document.createElement("div");
+    m.className = "member-menu";
+    var bPin = document.createElement("button");
+    bPin.type = "button";
+    bPin.innerHTML = '<span class="mi">' + ICONS.pin + '</span><span>' + (isPinned(chat) ? "Открепить" : "Закрепить") + '</span>';
+    bPin.onclick = function (e) { e.stopPropagation(); closeMemberMenu(); togglePin(chat); };
+    m.appendChild(bPin);
+    if (!isFavorites(chat)) {
+      var bDel = document.createElement("button");
+      bDel.type = "button";
+      bDel.className = "danger";
+      bDel.innerHTML = '<span class="mi">' + ICONS.trash + '</span><span>Удалить</span>';
+      bDel.onclick = function (e) { e.stopPropagation(); closeMemberMenu(); promptDeleteChat(chat); };
+      m.appendChild(bDel);
+    }
+    m.addEventListener("click", function (e) { e.stopPropagation(); });
+    document.body.appendChild(m);
+    var mw = m.offsetWidth, mh = m.offsetHeight;
+    m.style.left = Math.max(8, x - mw) + "px";
+    m.style.top = Math.max(8, y - mh) + "px";
+    memberMenuEl = m;
+  }
+
+  var MORE_ICON = '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><circle cx="5" cy="12" r="2"></circle><circle cx="12" cy="12" r="2"></circle><circle cx="19" cy="12" r="2"></circle></svg>';
+
   function attachChatLongPress(row, chat) {
-    var timer = null, sx = 0, sy = 0, longPressed = false;
-    var clear = function () { if (timer) { clearTimeout(timer); timer = null; } row.classList.remove("holding"); };
-
-    row.addEventListener("touchstart", function (e) {
-      if (e.touches.length !== 1) return;
-      longPressed = false; sx = e.touches[0].clientX; sy = e.touches[0].clientY;
-      row.classList.add("holding");
-      timer = setTimeout(function () { clear(); longPressed = true; promptDeleteChat(chat); }, 450);
-    }, { passive: true });
-
-    row.addEventListener("touchmove", function (e) {
-      if (timer && (Math.abs(e.touches[0].clientX - sx) > 10 || Math.abs(e.touches[0].clientY - sy) > 10)) clear();
-    }, { passive: true });
-
-    row.addEventListener("touchend", clear);
-    row.addEventListener("touchcancel", clear);
-    row.addEventListener("contextmenu", function (e) { e.preventDefault(); clear(); promptDeleteChat(chat); });
-    row.addEventListener("click", function () { if (!longPressed) openRoom(chat); longPressed = false; });
+    row.addEventListener("click", function () { openRoom(chat); });
+    var more = document.createElement("button");
+    more.type = "button";
+    more.className = "row-more";
+    more.innerHTML = MORE_ICON;
+    more.onclick = function (e) {
+      e.stopPropagation();
+      var r = more.getBoundingClientRect();
+      openChatMenu(r.right, r.bottom, chat, row);
+    };
+    row.appendChild(more);
   }
 
   function promptDeleteChat(chat) {
@@ -1771,10 +1819,14 @@ document.addEventListener("DOMContentLoaded", function () {
     }
   }
 
+  var chatsRenderPending = false;
   function renderChats() {
+    // Пока открыто меню, список не пересоздаём: иначе строка и анимация меню дёргаются
+    if (memberMenuEl) { chatsRenderPending = true; return; }
+    chatsRenderPending = false;
     var box = $("chats-container"); box.innerHTML = "";
     if (!chats.length) { box.innerHTML = '<div class="empty-chats">Пока нет чатов, групп или каналов</div>'; return; }
-    chats.forEach(function (chat) {
+    orderedChats().forEach(function (chat) {
       var kind = chat.kind || "dm", name = displayChatName(chat);
       var row = document.createElement("div");
       row.className = "chat-row" + (activeChat && activeChat.room_id === chat.room_id ? " active" : "");
@@ -1789,6 +1841,13 @@ document.addEventListener("DOMContentLoaded", function () {
       sub.textContent = isFavorites(chat) ? "" : (kind === "dm" ? formatLastSeen(chat.peer_last_seen, chat.server_time) : (chat.peer + " • " + formatMembersCount(chat.members_count || 1, kind)));
 
       tb.appendChild(nm); tb.appendChild(sub); row.appendChild(av); row.appendChild(tb);
+      if (isPinned(chat)) {
+        var pinMark = document.createElement("span");
+        pinMark.className = "chat-pin-mark";
+        pinMark.innerHTML = ICONS.pin;
+        var nameEl = row.querySelector(".chat-row-name");
+        if (nameEl) nameEl.appendChild(pinMark);
+      }
       attachChatLongPress(row, chat);
       box.appendChild(row);
     });
@@ -1883,12 +1942,18 @@ document.addEventListener("DOMContentLoaded", function () {
       });
   }
 
+  var animatedMsgIds = {};
+
   function renderBubble(msg, isUpdate, anim) {
     var existing = $("messages-list").querySelector('.msg-bubble[data-msg-id="' + msg.id + '"]');
     var b = existing || document.createElement("div");
     var kind = (activeChat && activeChat.kind) || "dm";
     b.className = kind === "channel" ? "msg-bubble channel-post" : "msg-bubble " + (msg.sender === currentUser ? "out" : "in");
-    if (!existing && anim) b.classList.add("msg-animate-send");
+    if (!existing && anim && !animatedMsgIds[msg.id]) {
+      b.classList.add("msg-animate-send");
+      animatedMsgIds[msg.id] = true;
+      b.addEventListener("animationend", function () { b.classList.remove("msg-animate-send"); }, { once: true });
+    }
     b.setAttribute("data-msg-id", msg.id);
     b.innerHTML = "";
 
@@ -2258,4 +2323,58 @@ document.addEventListener("DOMContentLoaded", function () {
       isPanning = false;
       pinchDist = touchDist(e.touches[0], e.touches[1]);
       pinchScale = zoomScale;
-    
+    } else if (e.touches.length === 1) {
+      var now = Date.now();
+      if (now - lastTap < 300) {
+        if (zoomScale > 1) resetPhotoTransform();
+        else { zoomScale = 2.5; applyPhotoTransform(); }
+        lastTap = 0;
+        return;
+      }
+      lastTap = now;
+      if (zoomScale > 1) {
+        isPanning = true;
+        dragX = e.touches[0].clientX;
+        dragY = e.touches[0].clientY;
+        origX = panX;
+        origY = panY;
+      }
+    }
+  }, { passive: false });
+
+  stage.addEventListener("touchmove", function (e) {
+    if (e.touches.length === 2 && pinchDist > 0) {
+      e.preventDefault();
+      zoomScale = Math.min(6, Math.max(1, pinchScale * (touchDist(e.touches[0], e.touches[1]) / pinchDist)));
+      if (zoomScale === 1) { panX = 0; panY = 0; }
+      applyPhotoTransform();
+    } else if (e.touches.length === 1 && isPanning && zoomScale > 1) {
+      e.preventDefault();
+      panX = origX + (e.touches[0].clientX - dragX);
+      panY = origY + (e.touches[0].clientY - dragY);
+      applyPhotoTransform();
+    }
+  }, { passive: false });
+
+  stage.addEventListener("touchend", function (e) {
+    if (e.touches.length < 2) pinchDist = 0;
+    if (e.touches.length === 0) isPanning = false;
+  });
+
+  stage.addEventListener("wheel", function (e) {
+    e.preventDefault();
+    zoomScale = Math.min(6, Math.max(1, zoomScale + (e.deltaY < 0 ? 0.25 : -0.25)));
+    if (zoomScale === 1) { panX = 0; panY = 0; }
+    applyPhotoTransform();
+  }, { passive: false });
+
+  document.querySelectorAll(".btn-close-modal").forEach(function (b) {
+    b.onclick = function () { closeModal(b.closest(".m3-backdrop")); };
+  });
+  document.querySelectorAll(".m3-backdrop").forEach(function (bd) {
+    bd.onclick = function (e) { if (e.target === bd) closeModal(bd); };
+  });
+
+  var remembered = normAt(localStorage.getItem("tlcgram_active_user") || "");
+  if (remembered && getSessionCreds(remembered) && loadLocalPrivKey(remembered)) showMainApp(remembered); else showAuthScreen();
+});

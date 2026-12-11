@@ -439,3 +439,73 @@ input, textarea, [contenteditable="true"] {
 }
 .member-menu button:active { background: var(--surf-high, #3a3d45); }
 .member-menu button.danger { color: #ff6b6b; }
+.member-menu button { display: flex; align-items: center; gap: 12px; }
+.member-menu button .mi { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; flex-shrink: 0; }
+.member-menu button .mi svg { width: 18px; height: 18px; }
+#info-fingerprint:empty { display: none; }
+.settings-profile-card.fav-card #info-handle-text,
+.settings-profile-card.fav-card #info-members-count,
+.settings-profile-card.fav-card #info-fingerprint { display: none; }
+.member-menu {
+  transform-origin: bottom right;
+  animation: msgSendPop 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.member-menu.closing {
+  animation: memberMenuOut 0.16s cubic-bezier(0.2, 0, 0, 1) both;
+  pointer-events: none;
+}
+@keyframes memberMenuIn {
+  from { opacity: 0; transform: scale(0.88); }
+  to { opacity: 1; transform: scale(1); }
+}
+@keyframes memberMenuOut {
+  from { opacity: 1; transform: scale(1); }
+  to { opacity: 0; transform: scale(0.92); }
+}
+
+/* Закреплённые чаты: маленький значок канцелярской кнопки */
+.chat-pin-mark { display: inline-flex; align-items: center; color: var(--outline); opacity: 0.85; flex-shrink: 0; margin-left: 2px; }
+.chat-pin-mark svg { width: 13px; height: 13px; transform: rotate(35deg); }
+
+/* Единый стиль контекстных меню: как у сообщений (.msg-ctx-menu) */
+.member-menu {
+  width: 220px; min-width: 0; padding: 8px;
+  background: var(--surf-high); border: 1px solid var(--border); border-radius: 22px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.52);
+}
+.member-menu button {
+  display: flex; align-items: center; gap: 12px; width: 100%; height: 44px; padding: 0 14px;
+  border: none; border-radius: 14px; background: transparent; color: var(--text);
+  font-size: 14px; font-weight: 500; cursor: pointer; text-align: left;
+}
+.member-menu button:hover { background: var(--surf-highest); }
+.member-menu button.danger { color: var(--text); }
+.member-menu button .mi { width: 20px; height: 20px; }
+.member-menu button .mi svg { width: 20px; height: 20px; }
+
+/* Все контекстные меню появляются с той же анимацией, что и сообщения (msgSendPop) */
+.msg-ctx-backdrop.open .msg-ctx-menu,
+.fab-menu.open,
+.attach-menu.open {
+  animation: msgSendPop 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Строка чата, для которой открыто меню: без масштабирования, просто подсвечена */
+.chat-row.menu-open { background: var(--surf-highest); transform: none; }
+.member-menu { will-change: transform, opacity; }
+
+/* Кнопка «три точки» у чатов и участников */
+.row-more {
+  margin-left: auto; flex-shrink: 0; width: 32px; height: 32px; border: none; border-radius: 9999px;
+  background: transparent; color: var(--muted); display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
+}
+.row-more:hover, .row-more:active { background: var(--surf-highest); color: var(--text); }
+.info-member-row .row-more { margin-left: 4px; }
+
+/* Роль участника прижата к трём точкам справа */
+.info-member-row .info-member-role { margin-left: auto; }
+
+/* На сенсорных экранах после касания строка не должна оставаться подсвеченной */
+@media (hover: none) {
+  .chat-row:not(.active):hover { background: transparent; }
+}
