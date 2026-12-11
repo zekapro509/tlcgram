@@ -1669,7 +1669,25 @@ document.addEventListener("DOMContentLoaded", async function () {
         return;
       }
     }
-    if (!myPqPrivKey) { var pqLocal = loadLocalPqPrivKey(currentUser); if (pqLocal && mlKem) { myPqPrivKey = pqLocal; myPqPubKey = mlKem.getPublicKey(pqLocal); } }
+    if (!myPqPrivKey) {
+      var pqLocal = loadLocalPqPrivKey(currentUser);
+      if (pqLocal && mlKem) {
+        try { myPqPrivKey = pqLocal; myPqPubKey = mlKem.getPublicKey(pqLocal); }
+        catch (pqErr) { myPqPrivKey = null; myPqPubKey = null; }
+      }
+    }
+    // Старые сохранённые сессии могли быть созданы до появления ML-KEM.
+    // Без пароля нельзя расшифровать PQ-ключ с сервера или безопасно создать новый.
+    // Поэтому просим повторный вход: authSubmit разблокирует существующий ключ
+    // либо создаст и сохранит его, если у аккаунта его ещё нет.
+    if (!myPqPrivKey || !myPqPubKey) {
+      var pqUser = currentUser;
+      localStorage.removeItem("tlcgram_active_user");
+      showAuthScreen();
+      $("login-user").value = cleanHandle(pqUser);
+      $("login-msg").textContent = "Для разблокировки постквантового ключа войдите ещё раз с паролем.";
+      return;
+    }
     renderHandle($("current-user-chip"), currentUser);
     $("auth-screen").classList.add("hidden");
     $("main-app").classList.remove("hidden", "in-room");
