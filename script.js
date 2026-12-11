@@ -2083,7 +2083,7 @@ document.addEventListener("DOMContentLoaded", function () {
     closeCtxMenu();
     if (!contextTargetMsg) return;
     replyTarget = null; editTarget = contextTargetMsg;
-    $("context-bar-title").textContent = "Редактирование"; $("context-bar-sub").textContent = editTarget.text || ""; $("context-bar").classList.remove("hidden"); $("msg-input").value = editTarget.text || ""; $("msg-input").focus();
+    $("context-bar-title").textContent = "Редактирование"; $("context-bar-sub").textContent = editTarget.text || ""; $("context-bar").classList.remove("hidden"); $("msg-input").value = editTarget.text || ""; setTimeout(function () { $("msg-input").focus(); }, 220);
   };
 
   $("ctx-btn-delete").onclick = function () {
