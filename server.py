@@ -23,12 +23,11 @@ app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1, x_prefix=1)
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
-
 DB_FILE = os.path.join(BASE_DIR, "tlcgram.db")
 PORT = int(os.environ.get("PORT", "8080"))
 
 # Разрешённые файлы фронтенда (защита, чтобы никто не скачал .db или .py)
-ALLOWED_STATIC_FILES = {"index.html", "style.css", "script.js", "favicon.ico", "manifest.json"}
+ALLOWED_STATIC_FILES = {"index.html", "style.css", "script.js", "ml-kem.js", "favicon.ico", "manifest.json"}
 
 MAX_REQUEST_BYTES = 12 * 1024 * 1024
 INITIAL_MESSAGES_LIMIT = 40
@@ -139,7 +138,8 @@ def ensure_default_chats(conn, username, now):
 
 
 def get_db():
-    conn = sqlite3.connect(DB_FILE, timeout=15)
+    conn = sqlite3.connect(DB_FILE, timeout=20)
+    conn.execute("PRAGMA busy_timeout = 10000;")
     conn.execute("PRAGMA cache_size = -2000;")
     conn.execute("PRAGMA synchronous = NORMAL;")
     conn.execute("PRAGMA temp_store = MEMORY;")
@@ -148,7 +148,7 @@ def get_db():
 
 def init_db():
     conn = get_db()
-    conn.execute("PRAGMA journal_mode=TRUNCATE;")
+    conn.execute("PRAGMA journal_mode=WAL;")
     conn.executescript("""
         CREATE TABLE IF NOT EXISTS users (
             username TEXT PRIMARY KEY,
@@ -621,7 +621,7 @@ def chats_endpoint():
             if not auth_user:
                 return json_resp(401, {"error": "Ошибка криптографической подписи или сессии"})
             me = auth_user
-            conn.execute("UPDATE users SET last_seen = ? WHERE username = ?", (now, me))
+            conn.execute("UPDATE users SET last_seen = ? WHERE username = ? AND last_seen < ?", (now, me, now - 10000))
             ensure_default_chats(conn, me, now)
             conn.commit()
             me_row = conn.execute(
@@ -949,7 +949,7 @@ def messages_endpoint():
             reader = auth_user
             read_up_to = _safe_int(request.args.get("read_up_to", "0"))
 
-            conn.execute("UPDATE users SET last_seen = ? WHERE username = ?", (now, reader))
+            conn.execute("UPDATE users SET last_seen = ? WHERE username = ? AND last_seen < ?", (now, reader, now - 10000))
             if read_up_to > 0:
                 c_row = conn.execute("SELECT user_a, user_b FROM chats WHERE room_id = ?", (rid,)).fetchone()
                 if c_row:

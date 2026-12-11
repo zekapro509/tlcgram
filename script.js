@@ -496,8 +496,6 @@ document.addEventListener("DOMContentLoaded", async function () {
     return chacha20Xor(key, 1, nonce, ct);
   }
 
-  // RFC 8439 AEAD authenticates AAD and ciphertext as zero-padded 16-byte
-  // blocks before the length block. Reuse the legacy-compatible RFC routine.
   function poly1305TagV4(otk, aad, ciphertext) {
     return poly1305Tag(otk, aad, ciphertext);
   }
@@ -794,9 +792,8 @@ document.addEventListener("DOMContentLoaded", async function () {
         peerHandle = (u1 === currentUser) ? u2 : u1;
       }
     }
-    // ML-KEM-768 (FIPS 203): отдельный KEM encapsulation для получателя и для своей истории.
     var pqPeerPub = getPeerPqPubKeyBytes(peerHandle);
-    if (!pqPeerPub) throw new Error("Постквантовый публичный ключ собеседника не найден. Попросите его войти в аккаунт после обновления.");
+    if (!pqPeerPub) throw new Error("У собеседника " + peerHandle + " ещё не активирован постквантовый ключ. Попросите его перезайти в аккаунт.");
     var aad = textEnc.encode("v4|dm|" + roomId + "|" + currentUser);
     var saltR = randBytes(16), ivR = randBytes(12);
     var encR = mlKem.encapsulate(pqPeerPub);
@@ -919,7 +916,7 @@ document.addEventListener("DOMContentLoaded", async function () {
   var chats = [], activeChat = null, lastId = 0, lastUpdatedSync = 0, peerReadUpTo = 0;
   var roomMessagesMap = {}, pendingFile = null, replyTarget = null, editTarget = null;
   var contextTargetMsg = null, forwardTargetMsg = null, chatToDeleteTarget = null;
-  var creatingCommunityKind = "group", cropTargetMode = "profile", sending = false, loopTimer = null;
+  var creatingCommunityKind = "group", cropTargetMode = "profile", sending = false, polling = false, loopTimer = null;
   var closeRoomTimer = null;
 
   // ==========================================
@@ -1079,7 +1076,6 @@ document.addEventListener("DOMContentLoaded", async function () {
     var x = typeof clientX === "number" ? clientX : Math.round(window.innerWidth / 2 + menuW / 2);
     var y = typeof clientY === "number" ? clientY : Math.round(window.innerHeight / 2 + menuH / 2);
 
-    // Правый нижний край меню в точке (x, y), с защитой от выхода за края экрана
     var left = Math.max(8, Math.min(x - menuW, window.innerWidth - menuW - 8));
     var top = Math.max(8, Math.min(y - menuH, window.innerHeight - menuH - 8));
 
@@ -1607,10 +1603,11 @@ document.addEventListener("DOMContentLoaded", async function () {
     if (!h || isReserved(h) || !p) { msgEl.textContent = "Проверьте логин и пароль"; return; }
     var bodyPayload = { username: "@" + h, password: p };
     var regBundle = null;
+    var pqBundle = null;
     if (endpoint === "/api/auth/register") {
       if (p.length < 8) { msgEl.textContent = "Пароль должен быть не короче 8 символов"; return; }
       regBundle = buildEncryptedKeyBundle(p);
-      var pqBundle = buildEncryptedPqKeyBundle(p);
+      pqBundle = buildEncryptedPqKeyBundle(p);
       bodyPayload.pq_pub_key = pqBundle.pq_pub_key;
       bodyPayload.pq_enc_priv_key = pqBundle.pq_enc_priv_key;
       bodyPayload.pq_key_salt = pqBundle.pq_key_salt;
@@ -1626,7 +1623,7 @@ document.addEventListener("DOMContentLoaded", async function () {
         saveSession(res.data.username, res.data.session_id || "", res.data.session_secret || "");
         currentUser = normAt(res.data.username);
         var promise;
-        if (regBundle) {
+        if (regBundle && pqBundle) {
           myPrivKey = regBundle.priv;
           myPubKey = regBundle.pub;
           saveLocalPrivKey(currentUser, regBundle.priv);
@@ -1676,10 +1673,6 @@ document.addEventListener("DOMContentLoaded", async function () {
         catch (pqErr) { myPqPrivKey = null; myPqPubKey = null; }
       }
     }
-    // Старые сохранённые сессии могли быть созданы до появления ML-KEM.
-    // Без пароля нельзя расшифровать PQ-ключ с сервера или безопасно создать новый.
-    // Поэтому просим повторный вход: authSubmit разблокирует существующий ключ
-    // либо создаст и сохранит его, если у аккаунта его ещё нет.
     if (!myPqPrivKey || !myPqPubKey) {
       var pqUser = currentUser;
       localStorage.removeItem("tlcgram_active_user");
@@ -1696,7 +1689,7 @@ document.addEventListener("DOMContentLoaded", async function () {
     $("chat-placeholder").classList.remove("hidden");
     syncChats();
     if (loopTimer) clearInterval(loopTimer);
-    loopTimer = setInterval(function () { if (currentUser) { syncChats(); if (activeChat && !sending) pollMessages(false); } }, 2500);
+    loopTimer = setInterval(function () { if (currentUser) { syncChats(); if (activeChat && !sending && !polling) pollMessages(false); } }, 2500);
   }
 
   function showAuthScreen() {
@@ -1744,7 +1737,6 @@ document.addEventListener("DOMContentLoaded", async function () {
     return "hsl(" + (h % 360) + " 45% 42%)";
   }
 
-  // Аккаунты, для которых есть и сессия, и локальный ключ: в них можно войти без пароля
   function readySwitchAccounts() {
     return getSavedAccounts().filter(function (n) { return getSessionCreds(n) && loadLocalPrivKey(n); });
   }
@@ -1792,6 +1784,8 @@ document.addEventListener("DOMContentLoaded", async function () {
     peerPubKeys = {};
     myPrivKey = null;
     myPubKey = null;
+    myPqPrivKey = null;
+    myPqPubKey = null;
     $("messages-list").innerHTML = "";
     localStorage.setItem("tlcgram_active_user", n);
     showMainApp(n);
@@ -1840,6 +1834,7 @@ document.addEventListener("DOMContentLoaded", async function () {
     if (u) {
       clearSessionCreds(u);
       localStorage.removeItem("tlcgram_privkey_" + u);
+      localStorage.removeItem("tlcgram_pq_privkey_" + u);
     }
     showAuthScreen();
   };
@@ -1870,6 +1865,7 @@ document.addEventListener("DOMContentLoaded", async function () {
         localStorage.removeItem("tlcgram_active_user");
         clearSessionCreds(u);
         localStorage.removeItem("tlcgram_privkey_" + u);
+        localStorage.removeItem("tlcgram_pq_privkey_" + u);
         showAuthScreen();
       }
     });
@@ -1942,7 +1938,6 @@ document.addEventListener("DOMContentLoaded", async function () {
 
   var chatsRenderPending = false;
   function renderChats() {
-    // Пока открыто меню, список не пересоздаём: иначе строка и анимация меню дёргаются
     if (memberMenuEl) { chatsRenderPending = true; return; }
     chatsRenderPending = false;
     var box = $("chats-container"); box.innerHTML = "";
@@ -1997,7 +1992,7 @@ document.addEventListener("DOMContentLoaded", async function () {
       .then(function (r) {
         if (!r.ok) { $("new-chat-msg").textContent = r.data.error || "Не найдено"; return; }
         if (r.data.chat.peer_pub_key) cachePeerPubKey(r.data.chat.peer, r.data.chat.peer_pub_key);
-              if (r.data.chat.peer_pq_pub_key) cachePeerPqPubKey(r.data.chat.peer, r.data.chat.peer_pq_pub_key);
+        if (r.data.chat.peer_pq_pub_key) cachePeerPqPubKey(r.data.chat.peer, r.data.chat.peer_pq_pub_key);
         if (r.data.chat.kind === "dm") syncChats();
         replaceModalWithRoom($("modal-new-chat"), r.data.chat);
       });
@@ -2007,7 +2002,8 @@ document.addEventListener("DOMContentLoaded", async function () {
   // СООБЩЕНИЯ, КОНТЕКСТНОЕ МЕНЮ И ФАЙЛЫ
   // ==========================================
   function pollMessages(forceScroll) {
-    if (!activeChat) return;
+    if (!activeChat || polling) return;
+    polling = true;
     var roomId = activeChat.room_id, vis = document.visibilityState !== "hidden";
     api("/api/messages?room_id=" + encodeURIComponent(roomId) + "&after_id=" + lastId + "&updated_after=" + lastUpdatedSync + "&reader=" + encodeURIComponent(currentUser) + "&read_up_to=" + (vis ? lastId : 0))
       .then(function (res) {
@@ -2022,7 +2018,9 @@ document.addEventListener("DOMContentLoaded", async function () {
         }
         if (!hadRoomKey && getRoomKey(roomId)) {
           lastId = 0;
+          roomMessagesMap = {};
           $("messages-list").innerHTML = "";
+          polling = false;
           pollMessages(true);
           return;
         }
@@ -2033,18 +2031,50 @@ document.addEventListener("DOMContentLoaded", async function () {
           activeChat.members_count = d.members_count;
           if (!isFavorites(activeChat)) $("room-peer-status").textContent = activeChat.peer + " • " + formatMembersCount(d.members_count, activeChat.kind);
         }
+        var addedAny = false;
         (d.messages || []).forEach(function (row) {
-          if (row.id <= lastId) return;
-          lastId = row.id;
-          try { var m = decryptMsg(row.payload, roomId); m.id = row.id; roomMessagesMap[row.id] = m; renderBubble(m, false, !forceScroll); } catch (e) {}
+          if (row.id > lastId) lastId = row.id;
+          if (roomMessagesMap[row.id]) return;
+          try {
+            var m = decryptMsg(row.payload, roomId);
+            m.id = row.id;
+            roomMessagesMap[row.id] = m;
+            renderBubble(m, false, !forceScroll);
+            addedAny = true;
+          } catch (e) {
+            console.error("Decrypt error msg #" + row.id, e);
+            var errMsg = {
+              id: row.id,
+              sender: (row.payload && row.payload.sender) || "",
+              text: "⚠️ Не удалось расшифровать сообщение (" + (e.message || "несовпадение ключей") + ")",
+              time: "",
+              _decryptError: true
+            };
+            roomMessagesMap[row.id] = errMsg;
+            renderBubble(errMsg, false, false);
+            addedAny = true;
+          }
         });
         (d.updated || []).forEach(function (row) {
           if (row.updated_at > lastUpdatedSync) lastUpdatedSync = row.updated_at;
-          try { var m = decryptMsg(row.payload, roomId); m.id = row.id; roomMessagesMap[row.id] = m; renderBubble(m, true, false); } catch (e) {}
+          try {
+            var m = decryptMsg(row.payload, roomId);
+            m.id = row.id;
+            roomMessagesMap[row.id] = m;
+            renderBubble(m, true, false);
+          } catch (e) {
+            console.error("Decrypt error updated msg #" + row.id, e);
+          }
         });
         if (Array.isArray(d.all_ids)) {
           var set = {}; d.all_ids.forEach(function (id) { set[String(id)] = true; });
-          $("messages-list").querySelectorAll(".msg-bubble[data-msg-id]").forEach(function (el) { if (!set[el.getAttribute("data-msg-id")]) el.remove(); });
+          $("messages-list").querySelectorAll(".msg-bubble[data-msg-id]").forEach(function (el) {
+            var mid = el.getAttribute("data-msg-id");
+            if (!set[mid]) {
+              delete roomMessagesMap[mid];
+              el.remove();
+            }
+          });
         }
         if (typeof d.peer_read_up_to === "number") peerReadUpTo = d.peer_read_up_to;
         $("messages-list").querySelectorAll(".msg-bubble.out[data-msg-id]").forEach(function (el) {
@@ -2058,7 +2088,15 @@ document.addEventListener("DOMContentLoaded", async function () {
             }
           }
         });
-        if (forceScroll) $("messages-list").scrollTop = $("messages-list").scrollHeight;
+        if (forceScroll || addedAny) {
+          var ml = $("messages-list");
+          if (forceScroll || (ml.scrollHeight - ml.scrollTop - ml.clientHeight < 140)) {
+            ml.scrollTop = ml.scrollHeight;
+          }
+        }
+      })
+      .finally(function () {
+        polling = false;
       });
   }
 
@@ -2068,7 +2106,11 @@ document.addEventListener("DOMContentLoaded", async function () {
     var existing = $("messages-list").querySelector('.msg-bubble[data-msg-id="' + msg.id + '"]');
     var b = existing || document.createElement("div");
     var kind = (activeChat && activeChat.kind) || "dm";
-    b.className = kind === "channel" ? "msg-bubble channel-post" : "msg-bubble " + (msg.sender === currentUser ? "out" : "in");
+    if (msg._decryptError) {
+      b.className = "msg-bubble err";
+    } else {
+      b.className = kind === "channel" ? "msg-bubble channel-post" : "msg-bubble " + (msg.sender === currentUser ? "out" : "in");
+    }
     if (!existing && anim && !animatedMsgIds[msg.id]) {
       b.classList.add("msg-animate-send");
       animatedMsgIds[msg.id] = true;
@@ -2077,7 +2119,7 @@ document.addEventListener("DOMContentLoaded", async function () {
     b.setAttribute("data-msg-id", msg.id);
     b.innerHTML = "";
 
-    if (kind === "group" && msg.sender !== currentUser) {
+    if (kind === "group" && msg.sender !== currentUser && !msg._decryptError) {
       var au = document.createElement("div"); au.className = "msg-group-author"; au.textContent = msg.sender; b.appendChild(au);
     }
     if (msg.forwardedFrom) {
@@ -2125,20 +2167,22 @@ document.addEventListener("DOMContentLoaded", async function () {
     }
     if (msg.text) { var p = document.createElement("div"); p.textContent = msg.text; b.appendChild(p); }
 
-    var meta = document.createElement("div"); meta.className = "msg-meta-row";
-    var tm = document.createElement("span");
-    tm.textContent = (msg.edited ? "ред. " : "") + (msg.time || "");
-    meta.appendChild(tm);
+    if (!msg._decryptError) {
+      var meta = document.createElement("div"); meta.className = "msg-meta-row";
+      var tm = document.createElement("span");
+      tm.textContent = (msg.edited ? "ред. " : "") + (msg.time || "");
+      meta.appendChild(tm);
 
-    if (kind === "dm" && msg.sender === currentUser) {
-      var chk = document.createElement("span");
-      chk.className = "msg-checks";
-      var isRead = msg.id > 0 && msg.id <= peerReadUpTo;
-      chk.setAttribute("data-state", isRead ? "read" : "sent");
-      chk.innerHTML = isRead ? ICONS.doubleCheck : ICONS.singleCheck;
-      meta.appendChild(chk);
+      if (kind === "dm" && msg.sender === currentUser) {
+        var chk = document.createElement("span");
+        chk.className = "msg-checks";
+        var isRead = msg.id > 0 && msg.id <= peerReadUpTo;
+        chk.setAttribute("data-state", isRead ? "read" : "sent");
+        chk.innerHTML = isRead ? ICONS.doubleCheck : ICONS.singleCheck;
+        meta.appendChild(chk);
+      }
+      b.appendChild(meta);
     }
-    b.appendChild(meta);
 
     if (!existing) {
       var t = null, touchX = 0, touchY = 0;
@@ -2210,7 +2254,7 @@ document.addEventListener("DOMContentLoaded", async function () {
     closeCtxMenu();
     if (!contextTargetMsg || !activeChat) return;
     api("/api/messages?room_id=" + encodeURIComponent(activeChat.room_id) + "&msg_id=" + contextTargetMsg.id, { method: "DELETE" })
-      .then(function (r) { if (r.ok) { var el = $("messages-list").querySelector('.msg-bubble[data-msg-id="' + contextTargetMsg.id + '"]'); if (el) el.remove(); } });
+      .then(function (r) { if (r.ok) { delete roomMessagesMap[contextTargetMsg.id]; var el = $("messages-list").querySelector('.msg-bubble[data-msg-id="' + contextTargetMsg.id + '"]'); if (el) el.remove(); } });
   };
 
   $("ctx-btn-forward").onclick = function () {
@@ -2219,17 +2263,22 @@ document.addEventListener("DOMContentLoaded", async function () {
     var fl = $("forward-chats-list"); fl.innerHTML = "";
     chats.filter(function (c) { return (c.kind || "dm") !== "channel" || c.owner === currentUser; }).forEach(function (c) {
       var r = document.createElement("div"); r.className = "chat-row"; r.textContent = c.title || c.peer;
-      r.onclick = function () {
-        var p;
+      r.onclick = async function () {
         try {
-          p = encryptMsg({ sender: currentUser, text: forwardTargetMsg.text || "", time: new Date().toTimeString().slice(0, 5), forwardedFrom: forwardTargetMsg.forwardedFrom || forwardTargetMsg.sender, attachment: forwardTargetMsg.attachment || null }, c.room_id);
+          if ((c.kind || "dm") === "dm" && !getPeerPqPubKeyBytes(c.peer)) {
+            var profRes = await api("/api/profile?handle=" + encodeURIComponent(c.peer));
+            if (profRes.ok && profRes.data && profRes.data.profile) {
+              var pr = profRes.data.profile;
+              if (pr.pub_key) cachePeerPubKey(pr.handle, pr.pub_key);
+              if (pr.pq_pub_key) cachePeerPqPubKey(pr.handle, pr.pq_pub_key);
+            }
+          }
+          var p = encryptMsg({ sender: currentUser, text: forwardTargetMsg.text || "", time: new Date().toTimeString().slice(0, 5), forwardedFrom: forwardTargetMsg.forwardedFrom || forwardTargetMsg.sender, attachment: forwardTargetMsg.attachment || null }, c.room_id);
+          await api("/api/messages", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ room_id: c.room_id, payload: p, created_at: Date.now() }) });
+          replaceModalWithRoom($("modal-forward"), c);
         } catch (err) {
           alert(err.message || "Ошибка шифрования");
-          return;
         }
-        api("/api/messages", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ room_id: c.room_id, payload: p, created_at: Date.now() }) }).then(function () {
-          replaceModalWithRoom($("modal-forward"), c);
-        });
       };
       fl.appendChild(r);
     });
@@ -2314,51 +2363,76 @@ document.addEventListener("DOMContentLoaded", async function () {
     inp.onchange = function (e) { if (e.target.files && e.target.files[0]) handleSelectedFile(e.target.files[0]); };
   });
 
-  // Отправка сообщения
-  $("composer-form").onsubmit = function (e) {
+  // Отправка сообщения (без гонки lastId и с автоподгрузкой ключа собеседника)
+  $("composer-form").onsubmit = async function (e) {
     e.preventDefault();
     if (sending || !activeChat) return;
     var txt = $("msg-input").value.trim();
-    if (editTarget) {
-      if (!txt && !editTarget.attachment) return;
-      var upd = Object.assign({}, editTarget, { text: txt, edited: true });
-      var encUpd;
-      try {
-        encUpd = encryptMsg(upd, activeChat.room_id);
-      } catch (err) {
-        alert(err.message || "Ошибка шифрования");
+
+    if (!editTarget && !txt && !pendingFile) return;
+    if (editTarget && !txt && !editTarget.attachment) return;
+
+    sending = true;
+    try {
+      if ((activeChat.kind || "dm") === "dm") {
+        var profRes = await api("/api/profile?handle=" + encodeURIComponent(activeChat.peer));
+        if (profRes.ok && profRes.data && profRes.data.profile) {
+          var p = profRes.data.profile;
+          if (p.pub_key) cachePeerPubKey(p.handle, p.pub_key);
+          if (p.pq_pub_key) cachePeerPqPubKey(p.handle, p.pq_pub_key);
+        }
+      }
+
+      if (editTarget) {
+        var upd = Object.assign({}, editTarget, { text: txt, edited: true });
+        var encUpd = encryptMsg(upd, activeChat.room_id);
+        var rEdit = await api("/api/messages/edit", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ room_id: activeChat.room_id, msg_id: editTarget.id, payload: encUpd })
+        });
+        if (rEdit.ok) {
+          roomMessagesMap[editTarget.id] = upd;
+          renderBubble(upd, true, false);
+          $("msg-input").value = "";
+          clearContext();
+        }
         return;
       }
-      sending = true;
-      api("/api/messages/edit", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ room_id: activeChat.room_id, msg_id: editTarget.id, payload: encUpd }) })
-        .then(function (r) { if (r.ok) { renderBubble(upd, true, false); $("msg-input").value = ""; clearContext(); } })
-        .finally(function () { sending = false; });
-      return;
-    }
-    if (!txt && !pendingFile) return;
-    var raw = { sender: currentUser, text: txt, time: new Date().toTimeString().slice(0, 5), replyTo: replyTarget, attachment: pendingFile };
-    var encRaw;
-    try {
-      encRaw = encryptMsg(raw, activeChat.room_id);
-    } catch (err) {
-      alert(err.message || "Ошибка шифрования");
-      return;
-    }
-    sending = true;
-    api("/api/messages", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ room_id: activeChat.room_id, sender: currentUser, payload: encRaw, created_at: Date.now() }) })
-      .then(function (res) {
-        $("msg-input").value = ""; clearAttach(); clearContext();
-        if (res.ok && res.data && res.data.id > lastId) {
-          lastId = res.data.id;
-          raw.id = res.data.id;
-          roomMessagesMap[res.data.id] = raw;
+
+      var raw = {
+        sender: currentUser,
+        text: txt,
+        time: new Date().toTimeString().slice(0, 5),
+        replyTo: replyTarget,
+        attachment: pendingFile
+      };
+      var encRaw = encryptMsg(raw, activeChat.room_id);
+      var res = await api("/api/messages", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ room_id: activeChat.room_id, sender: currentUser, payload: encRaw, created_at: Date.now() })
+      });
+
+      if (res.ok && res.data && res.data.id) {
+        $("msg-input").value = "";
+        clearAttach();
+        clearContext();
+        raw.id = res.data.id;
+        if (!roomMessagesMap[raw.id]) {
+          roomMessagesMap[raw.id] = raw;
           renderBubble(raw, false, true);
           $("messages-list").scrollTop = $("messages-list").scrollHeight;
-        } else {
-          pollMessages(true);
         }
-      })
-      .finally(function () { sending = false; });
+        pollMessages(false);
+      } else {
+        dbgShow("Не удалось отправить сообщение: " + ((res.data && res.data.error) || res.status));
+      }
+    } catch (err) {
+      dbgShow("Ошибка отправки: " + (err.message || err));
+    } finally {
+      sending = false;
+    }
   };
 
   // Кроп аватарок
